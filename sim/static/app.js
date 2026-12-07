@@ -142,11 +142,17 @@ async function buildWorld() {
     tmp.copy(c1).lerp(c2, 0.5 + n * 0.35); col.push(tmp.r, tmp.g, tmp.b);
   }
   gg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  scene.add(new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ vertexColors: true })));
+  // Flat layers (ground, sea, water, roads) cannot hide anything, so they are painted
+  // bottom-up in a fixed order without writing depth: no z-fighting at any zoom.
+  const flat = (mesh, order) => { mesh.renderOrder = order; mesh.material.depthWrite = false; scene.add(mesh); return mesh; };
+  flat(new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ vertexColors: true })), -10);
 
-  if (STATIC.sea.length) scene.add(flatMesh(STATIC.sea, 0x2b6f8f, 0.2));
-  const waterMat = new THREE.MeshLambertMaterial({ color: 0x3d7ea6, transparent: true, opacity: 0.85 });
-  for (const w of STATIC.water) if (w.length > 3) { const m = flatMesh(w, 0, 0.3); m.material = waterMat; scene.add(m); }
+  if (STATIC.sea.length) flat(flatMesh(STATIC.sea, 0x2b6f8f, 0.2), -9);
+  const ring = (w) => (w.length > 1 && w[0][0] === w[w.length - 1][0] && w[0][1] === w[w.length - 1][1] ? w.slice(0, -1) : w);
+  const waterGeo = new THREE.ShapeGeometry(STATIC.water.filter((w) => w.length > 3).map((w) => shapeOf(ring(w))));
+  waterGeo.rotateX(-Math.PI / 2);
+  const water = flat(new THREE.Mesh(waterGeo, lambert(0x3d7ea6)), -8);     // one opaque mesh for all lagoons
+  water.position.y = 0.3;
 
   // rounded granite domes fitted to each OSM rock outcrop
   const domeGeo = new THREE.DodecahedronGeometry(1, HIGH ? 2 : 1);
@@ -190,10 +196,9 @@ async function buildWorld() {
   const rg = new THREE.BufferGeometry();
   rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
   rg.setIndex(ri); rg.computeVertexNormals();
-  scene.add(new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ color: 0xd9b98a, side: THREE.DoubleSide,
-                                                                 polygonOffset: true, polygonOffsetFactor: -2 })));
-  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines),
-                                   new THREE.LineBasicMaterial({ color: 0xf6e2b4 })));
+  flat(new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ color: 0xd9b98a, side: THREE.DoubleSide })), -7);
+  flat(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines),
+                              new THREE.LineBasicMaterial({ color: 0xf6e2b4 })), -6);
   for (const p of STATIC.places) {          // real OSM place names
     if (!/Junction|Entrance|Patanangala|Uraniya|Buthawa|Sithulpawwa/.test(p.name)) continue;
     const s = textSprite(p.name, { size: 30, color: '#f3ead2', bg: 'rgba(30,30,20,.5)', scale: 0.017 });
@@ -368,17 +373,13 @@ function addBeams(list) {
       const curve = arc(p0, p1);
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, fog: false, toneMapped: false });
       let obj;
-      if (phone) {      // thick tube so phone calls are visible from any zoom
-        const r = Math.min(Math.max(0.25, cam * 0.0016), p0.distanceTo(p1) * 0.01 + 0.25);
-        obj = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, r, 4, false), mat);
-      } else {
-        obj = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(20)),
-                             new THREE.LineBasicMaterial({ color, transparent: true, depthTest: false }));
-        mat.dispose();
-      }
+      // tubes sized to the zoom so messages stay visible from the park overview;
+      // phone calls are thicker than the ranger's protocol messages
+      const r = Math.min(Math.max(0.2, cam * (phone ? 0.0016 : 0.0007)), p0.distanceTo(p1) * 0.01 + 0.2);
+      obj = new THREE.Mesh(new THREE.TubeGeometry(curve, phone ? 24 : 16, r, 3, false), mat);
       obj.renderOrder = 8;
       scene.add(obj);
-      beams.push({ obj, born: now, life: phone ? 4500 : 1600 });
+      beams.push({ obj, born: now, life: phone ? 4500 : 2200 });
       if (phone) {     // a pulse travels from caller to receiver: the message itself
         const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW_TEX, color: 0xffc4bc, transparent: true,
           opacity: 0.45, sizeAttenuation: false, depthTest: false, depthWrite: false, fog: false }));
