@@ -164,13 +164,27 @@ async function buildWorld() {
   }
   domeGeo.computeVertexNormals();
   const rockMats = [0.42, 0.45, 0.48, 0.51].map((l) => lambert(new THREE.Color().setHSL(0.08, 0.08, l)));
+  // road points, so that no dome grows over a track and hides the jeeps or the animal
+  const roadPts = [];
+  for (const pts of STATIC.edges) for (let i = 0; i < pts.length; i++) {
+    roadPts.push(pts[i]);
+    if (i) for (let k = 1; k < 4; k++)                     // fill long straight segments
+      roadPts.push([pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k / 4, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k / 4]);
+  }
   for (const r of STATIC.rocks) {
     if (r.length < 4) continue;
     const [x0, y0, x1, y1] = bbox(r);
-    const w = Math.max(x1 - x0, 6), d = Math.max(y1 - y0, 6), size = Math.max(w, d);
-    const m = new THREE.Mesh(domeGeo, rockMats[Math.floor(size) % 4]);
-    m.scale.set(w * 0.4, Math.min(4 + size * 0.2, 30), d * 0.4);
-    m.position.set((x0 + x1) / 2, 0, (y0 + y1) / 2);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    let clear = 1e9;
+    for (const [px, py] of roadPts) clear = Math.min(clear, Math.hypot(px - cx, py - cy));
+    const room = Math.max(2.5, (clear - 6) / 1.25);          // keep the dome 6 m off the track
+    const w = Math.min(Math.max(x1 - x0, 6) * 0.4, room), d = Math.min(Math.max(y1 - y0, 6) * 0.4, room);
+    const size = Math.max(w, d) * 2.5;
+    const m = new THREE.Mesh(domeGeo, rockMats[Math.floor(size) % 4].clone());   // own material: can fade
+    m.scale.set(w, Math.min(4 + size * 0.2, 30, Math.max(3, room * 1.2)), d);
+    m.position.set(cx, 0, cy);
+    m.userData.c = new THREE.Vector3(cx, m.scale.y * 0.4, cy);
+    m.userData.r = Math.max(m.scale.x, m.scale.y, m.scale.z) * 1.15;
     m.updateMatrixWorld(); m.matrixAutoUpdate = false;
     scene.add(m);
     rockMeshes.push(m);
@@ -442,7 +456,7 @@ const PLAY = '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentCo
 const PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>';
 $('pauseBtn').innerHTML = PAUSE;
 async function run(mode) {
-  const seed = $('sameSeed').checked ? '&seed=7' : '';
+  const seed = $('sameSeed').checked ? '&seed=5' : '';
   resetView();
   await api(`/api/reset?mode=${mode}&jeeps=${$('jeeps').value}${seed}`);
   if (paused) togglePause();
@@ -482,6 +496,7 @@ function resetView() {
   clearBeams();
   for (const t of [...$('toasts').children]) t.remove();
   following = null; $('follow').value = '';
+  roadJam = false;
 }
 
 // ------------------------------------------------------------------ state sync
@@ -552,13 +567,14 @@ function syncAnimals() {
 }
 
 // ------------------------------------------------------------------ toasts (key events only)
-const TOAST_KINDS = { call: 'call', flee: 'flee', jam: '', road: '', scenario: '', report: 'award' };
+const TOAST_KINDS = { call: 'call', flee: 'flee', jam: '', road: '', scenario: '', report: 'award', handover: 'award' };
 function toasts() {
   const ev = S.events;
-  if (lastEvent === null) { lastEvent = ev.length ? ev[ev.length - 1] : 'none'; return; }
+  if (lastEvent === null) { lastEvent = ev.length ? ev[ev.length - 1] : 'none'; watchJams([]); return; }
   let i = ev.length; while (i > 0 && ev[i - 1] !== lastEvent && JSON.stringify(ev[i - 1]) !== JSON.stringify(lastEvent)) i--;
   const fresh = ev.slice(i).filter((e) => e.kind in TOAST_KINDS).slice(-3);
   if (ev.length) lastEvent = ev[ev.length - 1];
+  watchJams(fresh);
   for (const e of fresh) {
     const el = document.createElement('div');
     el.className = 'toast ' + TOAST_KINDS[e.kind];
@@ -615,16 +631,22 @@ function hudPanel(force) {
     setHTML($('chains'), S.cascades.length ? S.cascades.slice(-3).reverse().map(chain).join('') :
       '<div class="muted">No sighting yet. Press Phone call to start one.</div>');
   } else if (tab === 'compare') {
-    const f = S.results.free, c = S.results.coord;
-    setHTML($('cmp'), (!f && !c) ? '<tr><td>Run both modes with the same scenario to compare.</td></tr>' :
-      '<tr><th></th><th>Free</th><th>Coordinated</th></tr>' + CMP.map(([k, l, better]) => {
-        const fv = f ? f[k] : '-', cv = c ? c[k] : '-';
-        const cls = f && c && better ? (better * (cv - fv) > 0 ? 'good' : cv === fv ? '' : 'bad') : '';
-        return `<tr><td>${l}</td><td>${fv}</td><td class="${cls}">${cv}</td></tr>`;
-      }).join(''));
+    const R = S.results, f = R.free;
+    const cell = (m, k, better) => {           // coloured against the free-for-all baseline
+      const v = R[m] ? R[m][k] : '-';
+      const cls = m !== 'free' && f && R[m] && better ? (better * (v - f[k]) > 0 ? 'good' : v === f[k] ? '' : 'bad') : '';
+      return `<td class="${cls}">${v}</td>`;
+    };
+    setHTML($('cmp'), !Object.keys(R).length ? '<tr><td>Run the modes with the same scenario to compare.</td></tr>' :
+      '<tr><th></th><th>Free</th><th>Central</th><th>Decentral</th></tr>' + CMP.map(([k, l, better]) =>
+        `<tr><td>${l}</td>${cell('free', k, better)}${cell('coord', k, better)}${cell('peer', k, better)}</tr>`).join(''));
   } else if (tab === 'ranger') {
+    setHTML($('board'), S.board.length ? S.board.slice().reverse().map((b) =>
+      `<div><span class="${b.status === 'active' ? 'good' : 'bad'}">${b.status}</span> ${b.species} ${b.place}<br>` +
+      `<span class="muted">host ${b.host || 'none'} · ${b.used}/${b.ok} spots · since ${b.since}</span></div>`).join('') :
+      `<div class="muted">${S.mode === 'free' ? 'Not used in free-for-all mode.' : 'No sighting posted yet.'}</div>`);
     setHTML($('instr'), S.instructions.length ? S.instructions.slice().reverse().map((t) => `<div>${t}</div>`).join('') :
-      `<div class="muted">${S.mode === 'free' ? 'No coordinator in free-for-all mode. Drivers phone each other and race.' : 'Waiting for the first sighting report.'}</div>`);
+      `<div class="muted">${S.mode === 'free' ? 'No coordination in free-for-all mode. Drivers phone each other and race.' : 'Waiting for the first sighting.'}</div>`);
   } else {
     setHTML($('log'), logKind === 'events'
       ? S.events.slice().reverse().map((e) => `<div><span class="t">${e.t}</span><span class="k-${e.kind}">${e.text}</span></div>`).join('')
@@ -638,6 +660,9 @@ function chain(c) {
   if (free) {
     steps.push(`phones <b>${c.calls}</b> drivers`);
     steps.push(`<b>${c.responders.length}</b> jeeps race there, <span class="bad">${c.speeding} speeding</span>`);
+  } else if (c.kind === 'local host') {
+    steps.push('hosts it and posts it on the sightings board');
+    steps.push(`local Contract-Net with nearby jeeps gives <b>${c.responders.length}</b> viewing slots`);
   } else {
     steps.push('reports only to Ranger Control');
     steps.push(`Contract-Net gives <b>${c.responders.length}</b> jeeps viewing slots`);
@@ -665,6 +690,122 @@ renderer.domElement.addEventListener('mousemove', (e) => {
   tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 10 + 'px'; tip.style.display = 'block';
 });
 renderer.domElement.addEventListener('mouseleave', () => ($('tip').style.display = 'none'));
+
+// ------------------------------------------------------------------ jams: find them, frame them
+// A jam = jeeps standing close together, chained up to `link` metres apart along the road.
+function clusterAround(seed, pts, link) {
+  const out = [seed], left = pts.filter((p) => p !== seed);
+  for (let k = 0; k < out.length; k++) {
+    for (let i = left.length - 1; i >= 0; i--) if (out[k].distanceTo(left[i]) < link) out.push(left.splice(i, 1)[0]);
+  }
+  return out;
+}
+// Fly to a jam near point p (ground coordinates); `obj` = a jeep or animal that was clicked.
+function frameJam(p, obj = null) {
+  const cur = camera.position.distanceTo(controls.target);
+  const pts = [...jeeps.values()].filter((g) => g.visible).map((g) => g.position.clone().setY(0));
+  const reach = Math.max(60, cur * 0.08);
+  const seed = pts.reduce((b, q) => (q.distanceTo(p) < reach && (!b || q.distanceTo(p) < b.distanceTo(p)) ? q : b), null);
+  const grp = seed ? clusterAround(seed, pts, 35) : [];
+  let target, dist, elev = 0.7;
+  if (grp.length >= 2) {
+    const box = new THREE.Box3().setFromPoints(grp);
+    const c = box.getCenter(new THREE.Vector3());
+    for (const a of animals.values())                       // keep the animal in the picture
+      if (a.visible && a.position.distanceTo(c) < 90) box.expandByPoint(a.position.clone().setY(0));
+    target = box.getCenter(new THREE.Vector3());
+    const r = box.getSize(new THREE.Vector3()).length() / 2 + 12;
+    dist = THREE.MathUtils.clamp(r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05, 45, 900);
+    elev = 0.95;                                            // steeper view: the whole queue is visible
+  } else if (obj) {
+    target = obj.position.clone(); dist = 45;
+  } else {
+    target = p.clone(); dist = Math.min(220, cur * 0.5);
+  }
+  if (cur <= dist * 1.15 && cur > 30) dist = Math.max(25, cur * 0.45);   // already framed: zoom closer
+  target.y = 0;
+  const dir = camera.position.clone().sub(controls.target); dir.y = 0;   // keep the viewing direction
+  if (dir.lengthSq() < 1) dir.set(-1, 0, 1);
+  dir.normalize();
+  const off = dir.multiplyScalar(dist * Math.cos(elev)).add(new THREE.Vector3(0, dist * Math.sin(elev), 0));
+  flyTo(target, off, 1100);
+}
+const GROUND = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+renderer.domElement.addEventListener('dblclick', (e) => {
+  mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(pickables.filter((q) => q.visible), true)[0];
+  let o = hit && hit.object; while (o && !o.userData.name) o = o.parent;
+  const p = o ? o.position.clone() : ray.ray.intersectPlane(GROUND, new THREE.Vector3());
+  if (p) frameJam(p.setY(0), o);
+});
+
+// Auto slow-down for presenting: a new jam (crowd at an animal, or 6+ jeeps stuck together
+// on a road) drops the speed to 5x and offers a click-to-view toast.
+$('autoSlow').checked = localStorage.getItem('yala-autoslow') !== '0';
+$('autoSlow').onchange = (e) => localStorage.setItem('yala-autoslow', e.target.checked ? '1' : '0');
+let roadJam = false, jamCheck = 0;
+function onJam(p, label) {
+  if (!$('autoSlow').checked || paused || +$('speed').value <= 5) return;
+  $('speed').value = '5'; setSpeed();
+  const el = document.createElement('div');
+  el.className = 'toast go';
+  el.innerHTML = `<b>Jam ${label}</b>: slowed to 5×. Click to view`;
+  el.onclick = () => { frameJam(p); el.remove(); };
+  $('toasts').prepend(el);
+  while ($('toasts').children.length > 3) $('toasts').lastChild.remove();
+  setTimeout(() => { el.style.opacity = 0; setTimeout(() => el.remove(), 450); }, 9000);
+}
+function watchJams(fresh) {
+  for (const e of fresh) {
+    if (e.kind !== 'jam') continue;
+    const a = S.animals.find((x) => e.text.includes(x.n));
+    if (a) onJam(new THREE.Vector3(a.x, 0, a.y), `at the ${a.sp} ${a.place}`);
+  }
+  if (++jamCheck % 10) return;                               // road check about once a second
+  let pool = S.jeeps.filter((j) => (j.st === 'ROAM' || j.st === 'GOING') && !j.pk && j.v < 0.3)
+    .map((j) => new THREE.Vector3(j.x, 0, j.y));
+  let big = null;
+  while (pool.length) {
+    const g = clusterAround(pool[0], pool, 25);
+    pool = pool.filter((q) => !g.includes(q));
+    if (g.length >= 6 && (!big || g.length > big.length)) big = g;
+  }
+  if (big && !roadJam) {
+    const c = big.reduce((s, q) => s.add(q), new THREE.Vector3()).divideScalar(big.length);
+    onJam(c, `on the road (${big.length} jeeps stuck)`);
+  }
+  roadJam = !!big;
+}
+
+// ------------------------------------------------------------------ see-through rocks
+// A rock standing between the camera and what is being watched (the view centre, the jeeps
+// and animals around it) fades out, so a big outcrop never hides a jam.
+const _seg = new THREE.Line3(), _cp = new THREE.Vector3();
+let fadeAt = 0;
+function fadeRocks(now) {
+  if (now - fadeAt < 150) return;
+  fadeAt = now;
+  const cam = camera.position, tgt = controls.target, near = cam.distanceTo(tgt) < 2500;
+  const goals = [tgt];
+  if (near) for (const set of [jeeps, animals]) for (const g of set.values())
+    if (g.visible && g.position.distanceTo(tgt) < 160) goals.push(g.position);
+  for (const m of rockMeshes) {
+    const u = m.userData;
+    let hide = false;
+    if (near && cam.distanceTo(u.c) < cam.distanceTo(tgt) + u.r) {
+      for (const p of goals) {
+        _seg.set(cam, p).closestPointToPoint(u.c, true, _cp);
+        if (_cp.distanceTo(u.c) < u.r) { hide = true; break; }
+      }
+    }
+    if (hide !== !!u.faded) {
+      u.faded = hide;
+      m.material.transparent = hide; m.material.opacity = hide ? 0.2 : 1; m.material.depthWrite = !hide;
+      m.material.needsUpdate = true;
+    }
+  }
+}
 
 // ------------------------------------------------------------------ render loop
 function lerpAngle(a, b, k) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; }
@@ -696,6 +837,7 @@ function animate(now) {
     if (g && g.visible) { const d = g.position.clone().sub(controls.target); controls.target.add(d); camera.position.add(d); }
   }
   updateBeams(now);
+  fadeRocks(now);
   controls.update();
   renderer.render(scene, camera);
 }

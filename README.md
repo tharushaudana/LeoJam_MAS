@@ -2,7 +2,11 @@
 
 ### Multi-Agent Coordination of Safari Jeeps to Prevent Leopard Jams in Yala National Park
 
-A **multi-agent system** in which safari jeeps, wild animals and a park ranger office act as independent agents on the **real road network of Yala National Park (Block 1)**. It compares the way safaris run today (drivers phone each other and race to every sighting) with a **Ranger Control agent** that hands out viewing slots through the **Contract-Net Protocol**.
+A **multi-agent system** in which safari jeeps, wild animals and a park ranger office act as independent agents on the **real road network of Yala National Park (Block 1)**. It compares three ways of running a safari on the same scenario:
+
+- **Free-for-all**: how it works today. Drivers phone each other and race to every sighting.
+- **Centralised**: a **Ranger Control agent** hands out viewing slots through the **Contract-Net Protocol**.
+- **Decentralised**: no central controller. The jeep that finds an animal **hosts the sighting**, runs a local Contract-Net with nearby jeeps, negotiates a queue, and **hands the role over** when it leaves. A shared **sightings board** (blackboard) lets other jeeps avoid full sightings.
 
 Built with **[SPADE](https://github.com/javipalanca/spade)** (Smart Python Agent Development Environment, XMPP-based, FIPA-ACL messages).
 
@@ -45,10 +49,12 @@ Each driver acts rationally for their own tourists, yet together they produce a 
 | | |
 |---|---|
 | **Real park map** | Boundary, 268 safari tracks (188 km), 192 junctions, waterholes, rock outcrops and coastline from OpenStreetMap |
-| **Three agent types** | 40 JeepAgents (10-80), 6 AnimalAgents, 1 RangerControlAgent, all running in SPADE with their own behaviours |
+| **Three agent types** | 40 JeepAgents (10-80), 6 AnimalAgents, 1 RangerControlAgent, all running in SPADE with their own behaviours; inboxes filtered with SPADE `Template`s |
 | **FIPA-ACL messaging** | `inform`, `cfp`, `propose`, `refuse`, `accept-proposal`, `reject-proposal`, `cancel`, `failure` with ontology and conversation ids |
-| **Two modes, same scenario** | *Free-for-all* (phone broadcast, no coordinator) vs *Coordinated* (Ranger Control and Contract-Net) with the same random seed |
-| **Contract-Net Protocol** | The ranger opens a call for proposals, jeeps bid with ETA and history, the ranger awards shoulder parking spots and time slots |
+| **Three modes, same scenario** | *Free-for-all* (phone broadcast), *Centralised* (Ranger Control) and *Decentralised* (sighting hosts), with the same random seed |
+| **Contract-Net Protocol** | A manager (the ranger, or the jeep hosting a sighting) calls for proposals, jeeps bid with ETA and history, the manager awards shoulder spots and time slots |
+| **Negotiation** | A host relaxes its distance limit when bids are scarce; losing bidders get a counter-offer (a queue place with a wait estimate) and accept or decline it |
+| **Self-organisation** | The host role moves from jeep to jeep by handover; a sighting whose host vanished is adopted by a jeep standing at it |
 | **Butterfly-effect tracing** | Every sighting becomes a cause-and-effect chain: phone call → jeeps racing → crowd → animal flees → wasted trips → jam minutes |
 | **Road-bound physics** | Intelligent Driver Model, keep-left traffic, pulling aside for oncoming jeeps, three-point turns, reversing out of deadlocks |
 | **Animal behaviour** | Stress grows with the crowd and with speeding jeeps; over the limit the animal flees and hides; elephants block the road |
@@ -126,11 +132,11 @@ Browser │  3D view (Three.js) + panels  (static/)     │
 
 | Agent | Count | Goal and behaviour |
 |---|---:|---|
-| **JeepAgent** | 10-80 | Driver and tourists. Perceives animals within 130 m, decides every 5 s. Free mode: phones all drivers and races to any sighting. Coordinated mode: reports to the ranger and bids for viewing slots |
+| **JeepAgent** | 10-80 | Driver and tourists. Perceives animals within 130 m, decides every 5 s. Free-for-all: phones all drivers and races to any sighting. Centralised: reports to the ranger and bids for slots. Decentralised: hosts the sightings it finds (local Contract-Net, queue, handover), bids for others' sightings, reads the sightings board to avoid full ones |
 | **AnimalAgent** | 6 | Leopard ×3 (rests on rock outcrops), elephant ×2 and sloth bear (at waterholes). Stress rises with crowd size and noisy speeding jeeps; flees and hides at the quietest habitat; elephants walk onto the road |
-| **RangerControlAgent** | 1 | Palatupana office. Keeps a sightings blackboard, runs Contract-Net rounds, awards shoulder spots within each species' comfort limit, cancels slots when an animal leaves |
+| **RangerControlAgent** | 1 | Palatupana office. Centralised mode only: keeps the sightings board, runs park-wide Contract-Net rounds, awards shoulder spots within each species' comfort limit, cancels slots when an animal leaves. Idle in the other modes |
 
-### Contract-Net round (coordinated mode)
+### Contract-Net round (centralised mode)
 
 ```
 JeepAgent (finder) ── inform(sighting) ──────────▶ RangerControl
@@ -144,20 +150,39 @@ AnimalAgent ───────── inform(fled) ─────────
 
 Award order: the jeep that reported the animal, then tourists who have not seen it yet, then the nearest (no spot is held empty for more than 10 minutes of driving), then the longest wait.
 
+### Sighting host (decentralised mode)
+
+```
+JeepAgent (finder) ── posts sighting, host = itself ──▶ sightings board (blackboard)
+Host ─────────────── cfp(animal, 8-min slot) ─────────▶ roaming jeeps within 3 km only
+JeepAgent ─────────── propose(eta, seen, waited) ──────▶ Host
+Host ─────────────── accept-proposal(spot, time) ─────▶ winners
+Host ─────────────── propose(counter: queue place, wait) ▶ losers   (relaxes its limit if bids are scarce)
+JeepAgent ─────────── accept-proposal(join queue) / reject-proposal ▶ Host
+JeepAgent ─────────── inform(slot-done) ───────────────▶ Host  → next queued jeep gets the spot
+Host (leaving) ───── inform(handover, queue) ─────────▶ a jeep still at the sighting → new host
+(host vanished) ───── a jeep at the sighting reads the board and adopts it
+AnimalAgent ───────── inform(fled) ────────────────────▶ Host  → cancel to holders
+```
+
+No agent sees the whole park, nothing is decided at the gate, and there is no single point of failure: the manager role is temporary, local and moves between peers.
+
 ## MAS theory shown
 
 | Concept (lecture) | Where it appears |
 |---|---|
 | **Communication**: FIPA-ACL, speech acts | Every message has a performative, ontology and conversation id; see the message space |
-| **Peer-to-peer, broadcast, blackboard** | Jeep → ranger reports; free-mode phone broadcast; ranger's sightings blackboard |
-| **Coordination** | Ranger Control allocates spots and time slots; compare with the uncoordinated mode |
-| **Contract-Net Protocol** | `cfp` → `propose`/`refuse` → `accept-proposal`/`reject-proposal` → `inform`/`failure` |
-| **Negotiation** | Jeeps bid with ETA, viewing history and waiting time; losers re-bid in later rounds |
+| **Peer-to-peer, broadcast, blackboard** | Host ↔ jeep messages; free-mode phone broadcast and the host's local radio call; the sightings board written by hosts and read by roaming jeeps |
+| **Coordination: organisational vs contracting** | Centralised Ranger Control (organisational) and decentralised sighting hosts (contracting), compared with no coordination |
+| **Contract-Net Protocol** | `cfp` → `propose`/`refuse` → `accept-proposal`/`reject-proposal` → `inform`/`failure`, run by the ranger or by any jeep |
+| **Negotiation (constraint relaxation)** | Hosts relax their distance limit when bids are scarce; losers get counter-offers (queue place, wait) and accept or reject |
+| **Self-organisation / no single point of failure** | Host handover and adoption of orphaned sightings; the decentralised mode needs no ranger at all |
+| **Implementation architectures** | Orchestration (centralised ranger) vs decentralised peer-to-peer (sighting hosts) on the same scenario |
 | **Butterfly effect** | One phone call → dozens of speeding jeeps → animal flees → wasted trips and jams far away |
 | **Emergent property** | The leopard jam: no agent plans it, it appears from many local decisions |
-| **Competitive vs cooperative MAS** | Free-for-all (self-interested racing) vs coordinated (shared goal) |
+| **Competitive vs cooperative MAS** | Free-for-all (self-interested racing) vs the two cooperative modes (shared goal) |
 | **Loosely coupled / open system** | Jeeps join through the gate during the session; agents can be added at any time |
-| **Adaptation** | Animals relocate after fleeing; the ranger cancels and re-offers slots; drivers re-plan around jams |
+| **Adaptation** | Animals relocate after fleeing; managers cancel and re-offer slots; drivers re-plan around jams and avoid full sightings |
 | **PEAS / BDI** | Jeeps perceive (sensors 130 m), hold beliefs (sightings), desires (see a leopard) and intentions (route, slot) |
 
 The full concept map with slide references is in [`docs/mas-theory-concepts.md`](docs/mas-theory-concepts.md).
@@ -190,17 +215,18 @@ Run it:
 ```bash
 cd sim
 python app.py              # 3D view at http://localhost:8765
-python app.py --headless   # runs both modes and prints the KPI table
+python app.py --headless   # runs all three modes and prints the KPI table
 python app.py --jeeps 60 --seed 11 --port 8765
 ```
 
 SPADE starts its own embedded XMPP server, so nothing else needs installing.
 
-### Demo in three steps
+### Demo in four steps
 
 1. Press **Free-for-all**, then **Phone call**: a tracker phones one driver, who phones every other driver. Watch the red lines, the jeeps turning red (speeding) and the leopard's badge turning red.
-2. Press **Coordinated** with *same scenario* on, then **Phone call** again: the finder reports only to Ranger Control, which sends yellow `cfp` lines and green `accept-proposal` lines to a few jeeps.
-3. Open the **Compare** tab after both sessions end (use 120× speed to finish quickly).
+2. Press **Centralised** with *same scenario* on, then **Phone call**: the finder reports only to Ranger Control, which sends yellow `cfp` lines to roaming jeeps and green `accept-proposal` lines to a few.
+3. Press **Decentralised**, then **Phone call**: the finder itself sends `cfp` lines to nearby jeeps only. Open **Allocations** to see the sightings board and watch the host change by handover.
+4. Open the **Compare** tab after the sessions end (use 120× speed to finish quickly).
 
 ## Project structure
 

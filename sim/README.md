@@ -6,7 +6,7 @@ Multi-Agent Coordination of Safari Jeeps to Prevent Leopard Jams in Yala Nationa
 ```
 cd assignment/sim
 ../.venv/Scripts/python app.py              # open http://localhost:8765
-../.venv/Scripts/python app.py --headless   # free-for-all vs coordinated KPI table
+../.venv/Scripts/python app.py --headless   # free-for-all vs centralised vs decentralised KPI table
 ```
 SPADE 4.2.1 starts its own XMPP server (no setup needed).
 
@@ -28,9 +28,9 @@ Animal habitats come from that data: leopards rest at real rock outcrops, and el
 ## Agents (SPADE)
 | Agent | Count | Role |
 |---|---|---|
-| JeepAgent | 10-80 | Self-interested driver and tourists: perceive, phone others (free mode), bid for slots (coordinated mode) |
+| JeepAgent | 10-80 | Driver and tourists: perceive, phone others (free-for-all), bid for slots (centralised), host sightings with local Contract-Net, queue and handover (decentralised) |
 | AnimalAgent | 6 | Leopard ×3, elephant ×2, sloth bear: stress model, flee, re-appear at the quietest habitat, elephants block roads |
-| RangerControlAgent | 1 | Palatupana office: sightings blackboard, Contract-Net allocation of shoulder viewing spots |
+| RangerControlAgent | 1 | Palatupana office (centralised mode only): sightings board, park-wide Contract-Net allocation of shoulder viewing spots |
 
 ## Physics (world.py)
 - Jeeps are always on a road: (road, direction, distance along, lateral offset). They never cut through the jungle or an animal.

@@ -37,9 +37,16 @@ LOOK = 160.0                  # how far ahead a driver looks (m)
 
 SPECIES = {
     # comfortable: jeeps it tolerates calmly (= Ranger's slot capacity)
-    "leopard": {"comfortable": 3, "flee_at": 14.0, "gain": 0.7, "habitat": "rock", "rest": 14},
-    "elephant": {"comfortable": 5, "flee_at": 18.0, "gain": 0.6, "habitat": "water", "rest": 22},
-    "sloth bear": {"comfortable": 2, "flee_at": 10.0, "gain": 0.8, "habitat": "water", "rest": 14},
+    # road behaviour: walk out onto the road when appearing (road_first seconds), later step
+    # onto it with chance road_p per decision (road_stay seconds), but only when no jeep is
+    # within 35 m. Drivers stop about road_gap / 2 m away; a shy animal leaves the road if a
+    # jeep still gets closer than `shy` m (elephants hold their ground).
+    "leopard": {"comfortable": 3, "flee_at": 14.0, "gain": 0.3, "habitat": "rock", "rest": 14,
+                "road_first": (150, 330), "road_p": 0.015, "road_stay": (60, 200), "road_gap": 40.0, "shy": 15.0, "keep": 25.0},
+    "elephant": {"comfortable": 5, "flee_at": 18.0, "gain": 0.25, "habitat": "water", "rest": 12,
+                 "road_first": (420, 840), "road_p": 0.03, "road_stay": (300, 600), "road_gap": 50.0, "shy": 0.0, "keep": 30.0},
+    "sloth bear": {"comfortable": 2, "flee_at": 10.0, "gain": 0.35, "habitat": "water", "rest": 14,
+                   "road_first": (90, 240), "road_p": 0.008, "road_stay": (45, 120), "road_gap": 34.0, "shy": 15.0, "keep": 25.0},
 }
 ANIMAL_SETUP = [("leopard_L1", "leopard", 600), ("leopard_L2", "leopard", 2400),
                 ("leopard_L3", "leopard", 4800), ("elephant_E1", "elephant", 1500),
@@ -84,6 +91,9 @@ class Jeep:
     force_spot: str | None = None     # scenario: a tracker phones this driver
     ut_wait: float = 0.0
     reverse_t: float = 0.0
+    tilt: float = 0.0             # parked at an angle (free-for-all packing)
+    squeeze_t: float = 0.0       # squeezing past an oncoming queue on the verge
+    prog: tuple = (0.0, 0.0, 0.0)  # (x, y, t) last place where the jeep made progress
     x: float = 0.0
     y: float = 0.0
     yaw: float = 0.0
@@ -120,6 +130,7 @@ class Animal:
     spots: list = field(default_factory=list)
     cascade: str | None = None
     next_hab: int | None = None
+    road_until: float = 0.0       # elephants: stays on the road until this time
 
     @property
     def visible(self):
@@ -164,7 +175,7 @@ class World:
         self.beams = []           # message passing for the 3D view (ids keep growing)
         self.beam_seq = getattr(self, "beam_seq", 0)
         self.cascades = {}        # butterfly-effect chains, one per first report
-        self.crowded_flag = {}
+        self.crowded_flag, self.jam_t = {}, {}
         self.kpi = {"peak_crowd": 0, "flee_events": 0, "crowded_s": 0.0,
                     "speeding_trips": 0, "wasted_trips": 0, "jam_s": 0.0,
                     "blocked_s": 0.0, "messages": 0, "views": 0, "uturns": 0}
@@ -175,11 +186,19 @@ class World:
         a.off, a.fx, a.fy = a.rest_off, 0.0, 0.0
         e = EDGES[a.edge]
         a.spots = []
-        for k in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5):
-            s = a.s + 7.0 * k
+        # cooperative modes follow the park rule (keep well back, one neat line); in the
+        # free-for-all drivers pack in closer and tighter, filling every lane
+        free = self.mode == "free"
+        keep = SPECIES[a.species]["keep"] * (0.55 if free else 1.0)
+        step = 5.5 if free else 7.0
+        for k in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10, 11, -11):
+            s = a.s + step * k
             if 6 < s < e.length - 6:
                 for sid, side, d in (("A", "animal", a.side * SH), ("B", "far", -a.side * SH),
                                      ("C", "centre", 0.0)):
+                    gap = math.hypot(step * k, a.rest_off - d)
+                    if gap < keep or gap > VIEW_RADIUS - 5:   # not too close, still in view
+                        continue
                     a.spots.append({"id": f"{sid}{k:+d}", "edge": a.edge, "s": s, "d": d,
                                     "side": side, "taken": None})
         self.update_pose(a)
@@ -224,6 +243,23 @@ class World:
         x, y, yaw = EDGES[a.edge].pose(a.s, a.off)
         a.x, a.y = x + a.fx, y + a.fy
         a.yaw = yaw + (math.pi / 2 if a.state == "ONROAD" else 0)
+
+    def quiet_habitat(self, a):
+        """The free habitat of the animal's kind with the fewest jeeps around it."""
+        want = SPECIES[a.species]["habitat"]
+        taken = {b.hab for b in self.animals.values() if b is not a and b.state != "HIDDEN"}
+
+        def jeeps_near(h):
+            hx, hy, _ = EDGES[HABITATS[h]["edge"]].pose(HABITATS[h]["s"])
+            return sum(1 for j in self.jeeps.values() if j.on_road
+                       and abs(j.x - hx) < 800 and abs(j.y - hy) < 800)
+
+        options = [h for h, hb in enumerate(HABITATS) if hb["kind"] == want and h not in taken]
+        return min(options, key=lambda h: (jeeps_near(h), self.rng.random())) if options else None
+
+    def nearest_jeep(self, a):
+        return min((math.hypot(j.x - a.x, j.y - a.y) for j in self.jeeps.values() if j.on_road),
+                   default=1e9)
 
     def crowd(self, a):
         """Jeeps standing still within viewing distance of the animal."""
@@ -301,6 +337,17 @@ class World:
         return metres / V_LIMIT
 
     # ............................................................ spots
+    def capacity(self, a):
+        """Free viewing places left at an animal (its comfort limit minus reserved spots)."""
+        taken = sum(1 for s in a.spots if s["side"] == "animal" and s["taken"])
+        return SPECIES[a.species]["comfortable"] - taken
+
+    def free_spot_nearest(self, a):
+        """Free-for-all: grab whatever free place is closest to the animal, any lane."""
+        free = [sp for sp in a.spots if sp["taken"] is None]
+        return min(free, key=lambda sp: math.hypot(sp["s"] - a.s, sp["d"] - a.rest_off),
+                   default=None)
+
     def free_spot(self, a, sides=("animal",)):
         for side in sides:
             for sp in a.spots:
@@ -311,7 +358,7 @@ class World:
     def release(self, j):
         if j.spot:
             j.spot["taken"] = None
-        j.spot, j.stop, j.parked = None, None, False
+        j.spot, j.stop, j.parked, j.tilt = None, None, False, 0.0
 
     # ............................................................ step
     def step(self, dt=DT):
@@ -346,6 +393,14 @@ class World:
             if a.state == "HIDDEN" and self.t >= max(a.appear_t, a.hidden_until):
                 a.state, a.known, a.stress, a.fx, a.fy = "VISIBLE", False, 0.0, 0.0, 0.0
                 a.off = a.rest_off
+                # walks out of the jungle onto the middle of a quiet road and stays a while
+                hab = self.quiet_habitat(a)
+                if hab is not None and hab != a.hab:
+                    self.place_animal(a, hab)
+                a.state, a.off = "ONROAD", a.side * (ROAD_HALF + 45.0)
+                a.road_until = self.t + self.rng.randint(*SPECIES[a.species]["road_first"])
+                self.event("road", f"{a.name} walks out of the jungle onto the road "
+                                   f"{self.place(a)}: traffic stops")
             elif a.state == "FLEEING":
                 # run away from the road, into the jungle (about 4 m/s)
                 lx, ly, _ = EDGES[a.edge].pose(a.s, a.side)
@@ -356,7 +411,7 @@ class World:
                 if a.flee_t <= 0:
                     a.state = "HIDDEN"
             elif a.state == "ONROAD":
-                a.off += (0.0 - a.off) * min(1.0, 0.12 * dt)
+                a.off -= max(-1.2 * dt, min(1.2 * dt, a.off))     # walks at about 4 km/h
             elif a.state == "VISIBLE":
                 a.off += (a.rest_off - a.off) * min(1.0, 0.12 * dt)
             self.update_pose(a)
@@ -374,7 +429,8 @@ class World:
             if a.state == "ONROAD" and abs(a.off) < ROAD_HALF + 2.5:
                 ents.setdefault(a.edge, []).append(
                     {"s": a.s, "d": 0.0, "v": 0.0, "still": True, "all": True,
-                     "who": a.name, "len": 30.0, "dir": 0, "parked": True})    # drivers keep ~15 m from an elephant
+                     "who": a.name, "len": SPECIES[a.species]["road_gap"], "dir": 0,
+                     "parked": True})    # drivers stop well back (about 20-27 m)
         return ents
 
     # ............................................................ driving
@@ -414,7 +470,7 @@ class World:
     def _drive(self, j, dt, ents):
         e = EDGES[j.edge]
         if j.parked:
-            j.v = 0.0
+            j.v, j.prog = 0.0, (j.x, j.y, self.t)     # waiting on purpose is not being stuck
             self._pose(j)
             return
 
@@ -440,8 +496,8 @@ class World:
             return
 
         v0 = V_RACE if (j.speeding and j.state == "GOING") else V_LIMIT
-        if self.mode == "coord":
-            # park rule enforced by the ranger: slow down near animals
+        if self.mode in ("coord", "peer"):
+            # shared park rule in both cooperative modes: slow down near animals
             for a in self.animals.values():
                 if a.visible and abs(a.x - j.x) < 120 and abs(a.y - j.y) < 120:
                     v0 = min(v0, 4.0)
@@ -455,9 +511,17 @@ class World:
         yield_at = None
         target_q = 0.0
 
+        # ---- gridlock guard: no real progress for 3 minutes (whatever the cause:
+        # nose to nose queues, turning attempts, backing up) -> squeeze past on the verge
+        px, py, pt = j.prog
+        if (j.x - px) ** 2 + (j.y - py) ** 2 > 15 ** 2:
+            j.prog = (j.x, j.y, self.t)
+        elif self.t - pt > 180:
+            j.squeeze_t, j.prog = 40.0, (j.x, j.y, self.t)
+
         # ---- deadlock: nose to nose with a jeep while I am out of my lane -> reverse
-        if j.reverse_t > 0 or (j.stuck > 45 and j.q < 1.5 and oncoming
-                               and min(al for al, _ in oncoming) < 10):
+        if j.squeeze_t <= 0 and (j.reverse_t > 0 or (45 < j.stuck < 90 and j.q < 1.5 and oncoming
+                               and min(al for al, _ in oncoming) < 10)):
             if j.reverse_t <= 0:
                 j.reverse_t = 14.0
             behind = min([(j.s - o["s"]) * j.dir for o in ents.get(j.edge, [])
@@ -469,10 +533,14 @@ class World:
                 j.s = min(max(j.s - back * j.dir, 0.0), e.length)
                 j.q += max(-0.3 * dt, min(0.3 * dt, SH - j.q))   # back into my lane
                 j.v, j.stuck = 0.0, 0.0
-            else:
-                j.reverse_t = 0.0
-            self._pose(j)
-            return
+                self._pose(j)
+                return
+            j.reverse_t = 0.0      # a queue behind me: no room to back up, keep waiting
+        # stuck nose to nose for a long time: squeeze past on the verge at walking pace
+        if j.stuck > 90:
+            j.squeeze_t = 25.0
+        squeeze = j.squeeze_t > 0
+        j.squeeze_t = max(0.0, j.squeeze_t - dt)
         if oncoming:
             al_o, o = min(oncoming, key=lambda t: t[0])
             target_q = SH                              # keep left (Sri Lanka)
@@ -531,12 +599,17 @@ class World:
         for al, o, myd, k in ahead:
             if not (o["all"] or abs(o["d"] - myd) < CLEAR):
                 continue
-            if k <= 1 and al >= 8 and facing(o, k) and not o["all"]:
+            if k <= 1 and (al >= 8 or squeeze) and facing(o, k) and not o["all"]:
                 continue                               # both keep left and pass slowly
+            if squeeze and o["all"] and o["who"].startswith("jeep"):
+                continue                               # edge past a jeep that is turning
             gap = al - (o["len"] + JEEP_L) / 2
             di = j.dir if k == 0 else j.route[k - 1][1]
             acc = min(acc, idm(j.v, v0, gap, j.v - o["v"] * di))
             hard = min(hard, gap - 0.4)
+        if squeeze:
+            yield_at, v0 = None, min(v0, 1.0)
+            acc = min(acc, idm(j.v, v0, 1e6, 0))
         if yield_at is not None:
             acc = min(acc, idm(j.v, v0, yield_at, j.v))
             hard = min(hard, yield_at)
@@ -558,6 +631,8 @@ class World:
             rest = (j.stop[1] - j.s) * j.dir
             if rest < 1.2 and j.v < 0.7 and abs(j.q - j.stop[2] * j.dir) < 0.3:
                 j.v, j.parked, j.arrived = 0.0, True, True
+                if self.mode == "free":                  # nosed in at an angle, towards the animal
+                    j.tilt = self.rng.choice((-1, 1)) * self.rng.uniform(0.25, 0.6)
         # ---- stuck for long: tell the agent to re-plan
         if j.v < 0.1 and not j.parked:
             j.stuck += dt
@@ -597,6 +672,8 @@ class World:
         heading = yaw if j.dir == 1 else yaw + math.pi
         if j.uturn > 0:
             heading += math.pi * (1 - j.uturn / UTURN_TIME)
+        if j.parked:
+            heading += j.tilt
         j.yaw = heading
 
     # ............................................................ KPIs
@@ -611,7 +688,8 @@ class World:
                 cas = self.cascades.get(a.cascade)
                 if cas:
                     cas["peak_crowd"] = max(cas["peak_crowd"], c)
-                if over and not self.crowded_flag.get(a.name):
+                if over and not self.crowded_flag.get(a.name) and                         self.t - self.jam_t.get(a.name, -1e9) > 300:   # one alert per jam
+                    self.jam_t[a.name] = self.t
                     self.event("jam", f"JAM forming: {c} jeeps around {a.species} {a.name} "
                                       f"(comfortable {SPECIES[a.species]['comfortable']})", a.cascade)
                 self.crowded_flag[a.name] = over
@@ -679,4 +757,9 @@ class World:
             "cascades": [dict(c, jam_min=round(c["jam_s"] / 60)) for c in
                          list(self.cascades.values())[-6:]],
             "ranger": {"x": RANGER_POS[0], "y": RANGER_POS[1]},
+            "board": [{"animal": n, "species": b["species"], "place": b["place"],
+                       "status": b["status"], "host": b.get("host"), "since": b.get("since"),
+                       "used": SPECIES[b["species"]]["comfortable"] - self.capacity(self.animals[n]),
+                       "ok": SPECIES[b["species"]]["comfortable"]}
+                      for n, b in self.blackboard.items()],
         }

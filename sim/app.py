@@ -1,7 +1,7 @@
 """Entry point: embedded XMPP server + SPADE agents + 3D web dashboard.
 
     python app.py                 -> open http://localhost:8765
-    python app.py --headless      -> runs both modes and prints the KPI comparison
+    python app.py --headless      -> runs all three modes and prints the KPI comparison
 """
 import argparse
 import asyncio
@@ -157,15 +157,17 @@ async def main(args):
     if args.headless:
         sim.world.time_scale = args.scale
         clock = asyncio.create_task(sim.clock())
-        for mode in ("free", "coord"):
+        modes = args.modes.split(",")
+        for mode in modes:
             await sim.reset(mode, args.jeeps, seed=args.seed)
             while sim.world.running:
                 await asyncio.sleep(0.5)
         clock.cancel()
         r = sim.world.results
-        print(f"{'KPI':<20}{'free-for-all':>14}{'coordinated':>14}")
-        for k in r["free"]:
-            print(f"{k:<20}{r['free'][k]:>14}{r['coord'][k]:>14}")
+        names = {"free": "free-for-all", "coord": "centralised", "peer": "decentralised"}
+        print(f"{'KPI':<20}" + "".join(f"{names[m]:>15}" for m in modes))
+        for k in r[modes[0]]:
+            print(f"{k:<20}" + "".join(f"{r[m][k]:>15}" for m in modes))
         return
 
     await sim.reset("free", args.jeeps, seed=args.seed)
@@ -180,7 +182,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--headless", action="store_true")
     p.add_argument("--jeeps", type=int, default=40)
-    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--seed", type=int, default=5)
     p.add_argument("--scale", type=float, default=120)
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--modes", default="free,coord,peer", help="modes to run headless")
     spade.run(main(p.parse_args()), embedded_xmpp_server=True)

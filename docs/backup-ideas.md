@@ -51,3 +51,82 @@
 - Drought drinking-water bowser dispatch (Disaster Management Centre / NWSDB): close to "disaster/flood relief".
 - Moving near-expiry blood units between hospitals (NBTS): close to the health ideas.
 - Colombo garbage trucks and the Karadiyana dump: mostly old news.
+
+---
+
+# Round 2 backups (decentralised + negotiation-based)
+Researched on 2026-12-08 to meet the lecturer's preference for **peer-to-peer** designs (slide 132) with **real negotiation** where both sides relax their constraints (slide 130). Negotiation numbers are illustrative simulation settings; check the linked sources before quoting any figure.
+
+## Backup 6 (top pick): Negotiating Container Pickup Slots at Colombo Port
+- **Problem:** repeated clearance jams in 2025 (800-1,000 trucks stranded in January; 13,000 containers congested in December). Clearing agents pay Rs 15,000-20,000 per container per day in demurrage, while night-time gate capacity sits idle.
+  - https://www.sundaytimes.lk/250119/news/multiple-factors-combine-to-clog-cargo-in-colombos-port-585097.html
+  - https://adaderana.lk/news/104863/nearly-1000-containers-stranded-at-colombo-port-due-to-clearance-delays
+  - https://www.ft.lk/front-page/13-000-containers-remain-congested-across-all-terminals-at-Colombo-port/44-786037
+- **Agents (about 55):** Clearing agent (about 15, self-interested, demurrage pressure), Haulier truck (about 35, competing), Terminal or Customs-yard gate (4, run by different operators, cooperating and subcontracting overflow), optional Port Monitor (display only).
+- **Negotiation:**
+  - *Clearing agent and haulier, over the trip price:* the agent offers Rs 18,000 and the haulier asks Rs 26,000. Each side concedes about Rs 1,500 per round and they settle near Rs 22,000.
+  - *Haulier and gate, over the time slot:* the haulier asks for 10:00, the gate counters with 02:00 plus a fee waiver. Both relax towards 18:00.
+  - All of it is peer-to-peer. Gates broadcast their spare capacity.
+- **KPIs (baseline first-come-first-served vs negotiated):** peak roadside queue, truck turnaround, total demurrage, night gate use, containers cleared per day, fairness of waiting times.
+- **Phenomena:** emergent queue vs an emergent 24-hour load spread; butterfly effect (one scanner fault → reroute → another terminal overloads → an unrelated importer pays demurrage); self-organisation across gates; adaptation as demurrage grows; competitive hauliers vs cooperative gates.
+- **Examiner risk:** "Customs capacity is the real cause." Answer: the system uses idle off-peak capacity and shows how much inspection capacity is really needed (decision support).
+
+## Backup 7: Three-wheeler Stands vs App Drivers Bargaining over Pickup Rights
+- **Problem:** since December 2025, stand drivers have blocked and attacked PickMe and Uber drivers at Fort, Kandy, Ella and the airport. Police have warned of criminal action.
+  - https://www.sundaytimes.lk/260104/news/dispute-between-tuk-tuks-and-app-based-vehicles-takes-nasty-turn-amidst-regulatory-vacuum-626470.html
+  - https://www.police.lk/?p=19567
+  - https://www.ft.lk/ft_view__editorial/Tensions-between-traditional-tuk-tuks-and-ride-hailing-apps/58-786591
+- **Agents:** Stand association (3-4), App driver (about 30), Passenger (about 60).
+- **Negotiation:** the stand moves from "no app pickups within 200 m" to a 30%, then 50% quota. The app driver moves from Rs 0 to a Rs 50, then Rs 80 pickup fee as blockade idle time grows. Each stand bargains directly with nearby drivers; no regulator decides.
+- **KPIs:** passenger wait, average fare, driver idle time, blockade incidents.
+- **Phenomena:** emergent "turf zones" in the baseline (passengers walk to the zone edge) vs a self-organised mixed queue.
+- **Examiner risk:** "Isn't this taxi dispatch?" No. There is no dispatcher; it is conflict resolution by bargaining (slide 130). Very relatable.
+
+## Backup 8: Shrimp Farms Negotiating Stocking and Draining Times (Puttalam)
+- **Problem:** farms share intake and drainage canals, so one infected drain-off spreads white spot disease to its neighbours. The NAQDA zonal crop calendar is often not followed.
+  - https://www.alr-journal.org/articles/alr/full_html/2025/01/alr240037.html
+  - https://pmc.ncbi.nlm.nih.gov/articles/PMC2935178
+- **Agents:** Farm (20-30), Canal segment (3-4, with a limit on drained water), NAQDA officer (advice only).
+- **Negotiation:** neighbouring farms bargain over stocking dates and drain slots. A delays 3 days per round in exchange for B's first drain slot or a share of B's water-exchange quota.
+- **KPIs:** farms infected, harvest tonnage, crops lost, average delay.
+- **Phenomena:** butterfly effect (a disease wave crawls down the canal on the map); a self-organised zone-by-zone calendar.
+- **Examiner risk:** "Just water sharing?" No. It negotiates timing to contain disease, not water volume. Closest classmate idea: village tank cascades.
+
+## Backup 9: Bus Operators Swapping Profitable and Rural/Night Trips
+- **Problem:** night and rural routes lose money, and SLTB night service has vanished on some routes.
+  - https://www.dailymirror.lk/opinion/What-happens-to-our-bus-services-at-night/172-315589
+  - https://ntc.gov.lk/Services/nisi_seriya.php
+- **Agents:** Operator (10-15), Village (8-10), NTC subsidy pool (answers price queries only).
+- **Negotiation:** a village asks for 4 trips and the operator offers 1, then 2, then 3, while the village relaxes its times and adds a fare guarantee. Operators trade trip bundles peer-to-peer.
+- **Phenomena:** emergent coverage; an operator breaks down and the trade chains re-form (far from equilibrium).
+- **KPIs:** unserved villages, night trips run, operator profit, subsidy spent.
+
+## Backup 10: Teachers and Schools Negotiating Hardship Postings
+- **Problem:** a shortage of 30,000-42,000 teachers, with rural gaps and transfers reportedly frozen.
+  - https://www.adaderana.lk/news/109706/shortage-of-42000-teachers-must-be-addressed-urgently-pm-harini-
+  - https://english.newsfirst.lk/2025/01/07/sri-lanka-faces-teacher-shortage-of-nearly-30-000-across-the-country
+- **Agents:** Teacher (about 40), School/principal (about 20).
+- **Negotiation:** term length vs quarters and allowance, with both sides relaxing each round; A↔B↔C swap chains form peer-to-peer.
+- **Phenomena:** swap cycles self-organising across the map. **KPIs:** unfilled rural slots, satisfaction, transfers achieved, fairness.
+
+## Backup 11: School Vans Negotiating Fees and Route Pooling with Parents
+- **Problem:** van fees rose twice in 2026 after fuel price hikes, and some parents are leaving the service.
+  - https://www.adaderana.lk/news.php?nid=119523
+  - https://themorning.lk/education-continuity-amid-rising-costs
+- **Agents:** Van (about 12), Parent (about 60), School (optional, 4).
+- **Negotiation:** the parent and van bargain fee vs earlier pickup or a shared stop; vans swap children and share the fuel saving.
+- **Phenomena:** routes untangle into clusters (self-organisation); a fuel shock ripples into dropouts (butterfly effect).
+- **Examiner risk:** "Just vehicle routing?" The routes come from bargaining, not a solver.
+
+## Backup 12: Students Forming Groups to Bargain with Boarding Landlords
+- **Problem:** thousands of university students lack hostel places, and private boarding costs up to Rs 35,000 a month.
+  - https://www.sundaytimes.lk/241117/education/sabaragamuwa-uni-students-face-housing-medical-challenges-577950.html
+- **Agents:** Student (about 80), Landlord (about 15).
+- **Negotiation:** students form groups of 2-4, then bargain rent per head against lease length; the landlord concedes as vacancy cost grows.
+- **Phenomena:** coalitions form and break at intake; a rent level emerges around each campus.
+- **Caveat:** campus-themed, like the library and lab-booking ideas.
+
+## Ranking (round 2)
+1. Colombo Port pickup slots: unusual, strongly decentralised, three-party negotiation.
+2. Three-wheeler stands vs app drivers: current national conflict, instantly relatable.
+3. Shrimp stocking and draining: the most visual butterfly effect.
