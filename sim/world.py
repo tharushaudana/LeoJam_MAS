@@ -161,8 +161,8 @@ class World:
             self.animals[name] = a
         self.messages, self.instructions, self.blackboard = [], [], {}
         self.events = []          # timeline of notable events
-        self.beams = []           # message passing for the 3D view
-        self.beam_seq = 0
+        self.beams = []           # message passing for the 3D view (ids keep growing)
+        self.beam_seq = getattr(self, "beam_seq", 0)
         self.cascades = {}        # butterfly-effect chains, one per first report
         self.crowded_flag = {}
         self.kpi = {"peak_crowd": 0, "flee_events": 0, "crowded_s": 0.0,
@@ -660,7 +660,7 @@ class World:
     # ............................................................ UI
     def snapshot(self):
         return {
-            "mode": self.mode, "t": round(self.t, 1), "clock": self.clock(), "session": SESSION,
+            "epoch": self.epoch, "mode": self.mode, "t": round(self.t, 1), "clock": self.clock(), "session": SESSION,
             "running": self.running, "scale": self.time_scale,
             "jeeps": [{"n": j.name, "x": round(j.x, 2), "y": round(j.y, 2),
                        "yaw": round(j.yaw, 3), "st": j.state, "v": round(j.v, 1),

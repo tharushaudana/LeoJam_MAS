@@ -83,7 +83,7 @@ class JeepAgent(Agent):
 
     # ------------------------------------------------------------ helpers
     def roam(self, allow_uturn=False):
-        """Pick the next place to explore: a junction 1–4 km ahead in the core area,
+        """Pick the next place to explore: a junction 1-4 km ahead in the core area,
         preferring ones that do not need turning back."""
         w, me = self.world, self.body
         here = EDGES[me.edge].end_node(me.dir)
@@ -326,6 +326,7 @@ class RangerControlAgent(Agent):
     accept/reject). Passive in free-for-all mode (the baseline without coordination)."""
 
     SLOT_MIN = 8
+    MAX_ETA = 600.0                # a spot is never held empty for more than 10 min of driving
     BID_WINDOW = 15.0              # simulated seconds to collect proposals
 
     def __init__(self, jid, password, world):
@@ -368,14 +369,17 @@ class RangerControlAgent(Agent):
         a = w.animals[r["animal"]]
         if not a.visible:
             return
-        # fairness: reward the reporter, then tourists who have not seen it,
-        # then the longest wait, then the shortest travel time
+        # fairness and efficiency: reward the reporter, then tourists who have not seen it,
+        # then the nearest (a reserved spot stays empty while its jeep drives there),
+        # then the longest wait. Bids too far away are rejected and can bid again later.
         ranked = sorted(r["bids"].items(), key=lambda kv: (
-            kv[0] != r["discoverer"], kv[1]["seen"], -kv[1]["waited"], kv[1]["eta"]))
+            kv[0] != r["discoverer"], kv[1]["seen"], kv[1]["eta"] > self.MAX_ETA,
+            kv[1]["eta"], -kv[1]["waited"]))
         winners, losers = 0, []
         for jeep, bid in ranked:
             spot = w.free_spot(a, ("animal",))
-            if spot is None or self.capacity(a) <= 0:
+            too_far = bid["eta"] > self.MAX_ETA and jeep != r["discoverer"]
+            if spot is None or self.capacity(a) <= 0 or too_far:
                 losers.append(jeep)
                 continue
             spot["taken"] = jeep

@@ -77,7 +77,11 @@ class Simulation:
         if roaming:
             j = min(roaming, key=lambda j: (j.x - a.x) ** 2 + (j.y - a.y) ** 2)
             j.force_spot = a.name              # this driver gets the first phone call
-        w.event("scenario", f"Scenario: {a.name} appears {w.place(a)}")
+            w.beam(a.name, [j.name], "phone")  # tracker beside the animal phones the driver
+            w.log("tracker", j.name, "inform", f"{a.species} {w.place(a)}")
+            w.event("call", f"Tracker phones {j.name}: {a.species} {w.place(a)}")
+        else:
+            w.event("scenario", f"{a.name} appears {w.place(a)}")
         return a.name
 
 

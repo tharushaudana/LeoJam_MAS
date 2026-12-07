@@ -28,7 +28,7 @@ Animal habitats come from that data: leopards rest at real rock outcrops, and el
 ## Agents (SPADE)
 | Agent | Count | Role |
 |---|---|---|
-| JeepAgent | 10–80 | Self-interested driver and tourists: perceive, phone others (free mode), bid for slots (coordinated mode) |
+| JeepAgent | 10-80 | Self-interested driver and tourists: perceive, phone others (free mode), bid for slots (coordinated mode) |
 | AnimalAgent | 6 | Leopard ×3, elephant ×2, sloth bear: stress model, flee, re-appear at the quietest habitat, elephants block roads |
 | RangerControlAgent | 1 | Palatupana office: sightings blackboard, Contract-Net allocation of shoulder viewing spots |
 

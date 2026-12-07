@@ -4,13 +4,22 @@ import { OrbitControls } from '/static/vendor/OrbitControls.js';
 
 const $ = (id) => document.getElementById(id);
 const STATE_COLOR = { ROAM: 0xd8c9a0, GOING: 0xf0a830, VIEWING: 0x4fd68a, SPEED: 0xff3b30, TURN: 0x9b59b6 };
-const BEAM_COLOR = { phone: 0xff6b5b, cfp: 0xe8c46a, propose: 0xc9a7ff, 'accept-proposal': 0x7ff0ae,
+const BEAM_COLOR = { phone: 0xff5a4a, cfp: 0xe8c46a, propose: 0xc9a7ff, 'accept-proposal': 0x7ff0ae,
                      inform: 0x8cc8ff, cancel: 0xff9b8f, failure: 0xff9b8f };
-const ICON = { leopard: '🐆', elephant: '🐘', 'sloth bear': '🐻' };
+const SPECIES = { leopard: 'Leopard', elephant: 'Elephant', 'sloth bear': 'Sloth bear' };
+const SYMBOL = { leopard: '\u{1F406}', elephant: '\u{1F418}', 'sloth bear': '\u{1F43B}' };
+
+// ------------------------------------------------------------------ graphics quality
+const autoLow = (navigator.hardwareConcurrency || 4) <= 4 || (navigator.deviceMemory || 8) <= 4;
+const QUALITY = localStorage.getItem('yala-quality') || (autoLow ? 'low' : 'high');
+const HIGH = QUALITY === 'high';
+const GFX = { dpr: HIGH ? Math.min(devicePixelRatio, 1.5) : 1, aa: HIGH, trees: HIGH ? 40000 : 12000,
+              fps: HIGH ? 60 : 30, groundSeg: HIGH ? 160 : 64 };
 
 // ------------------------------------------------------------------ renderer / scene
-const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: GFX.aa, logarithmicDepthBuffer: true,
+                                           powerPreference: 'high-performance' });
+renderer.setPixelRatio(GFX.dpr);
 renderer.setSize(innerWidth, innerHeight);
 $('scene').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -35,6 +44,7 @@ scene.add(sun);
 
 // ------------------------------------------------------------------ helpers
 const v3 = (x, y, h = 0) => new THREE.Vector3(x, h, y);
+const lambert = (color) => new THREE.MeshLambertMaterial({ color });
 function shapeOf(poly) {
   const s = new THREE.Shape();
   poly.forEach(([x, y], i) => (i ? s.lineTo(x, -y) : s.moveTo(x, -y)));
@@ -60,40 +70,69 @@ function bbox(poly) {
   for (const [x, y] of poly) a = [Math.min(a[0], x), Math.min(a[1], y), Math.max(a[2], x), Math.max(a[3], y)];
   return a;
 }
-function textSprite(text, { size = 48, color = '#fff', bg = 'rgba(10,20,14,.75)', scale = 0.045 } = {}) {
+// Scanline mask: for each row, the x-intervals inside the polygon. Inside test is then O(log n).
+function scanMask(poly, y0, y1, step) {
+  const rows = [];
+  for (let y = y0; y <= y1; y += step) {
+    const xs = [];
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y)) xs.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
+    }
+    rows.push(xs.sort((a, b) => a - b));
+  }
+  return (x, y) => {
+    const xs = rows[Math.round((y - y0) / step)];
+    if (!xs) return false;
+    let n = 0; while (n < xs.length && xs[n] < x) n++;
+    return n % 2 === 1;
+  };
+}
+function textSprite(text, { size = 44, color = '#fff', bg = 'rgba(14,20,17,.82)', scale = 0.04 } = {}) {
   const c = document.createElement('canvas'), x = c.getContext('2d');
-  x.font = `600 ${size}px Segoe UI, Segoe UI Emoji`;
-  const w = Math.ceil(x.measureText(text).width) + 24;
+  const font = `600 ${size}px Segoe UI, Segoe UI Emoji, Apple Color Emoji, Noto Color Emoji, system-ui, sans-serif`;
+  x.font = font;
+  const w = Math.ceil(x.measureText(text).width) + 28;
   c.width = w; c.height = size + 20;
-  x.font = `600 ${size}px Segoe UI, Segoe UI Emoji`;
-  x.fillStyle = bg; x.beginPath(); x.roundRect(0, 0, w, size + 20, 14); x.fill();
-  x.fillStyle = color; x.textBaseline = 'middle'; x.fillText(text, 12, (size + 20) / 2 + 2);
+  x.font = font;
+  x.fillStyle = bg; x.beginPath(); x.roundRect(0, 0, w, size + 20, 10); x.fill();
+  x.fillStyle = color; x.textBaseline = 'middle'; x.fillText(text, 14, (size + 20) / 2 + 2);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({
     map: new THREE.CanvasTexture(c), sizeAttenuation: false, depthTest: false, transparent: true }));
   sp.scale.set(scale * w / (size + 20), scale, 1);
   sp.renderOrder = 10;
   return sp;
 }
-function dotSprite(color) {
+function disposeSprite(sp) { sp.material.map.dispose(); sp.material.dispose(); }
+const DOT_TEX = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 32;
   const x = c.getContext('2d');
   x.fillStyle = '#0d1410'; x.beginPath(); x.arc(16, 16, 15, 0, 7); x.fill();
   x.fillStyle = '#fff'; x.beginPath(); x.arc(16, 16, 11, 0, 7); x.fill();
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: new THREE.CanvasTexture(c), color, sizeAttenuation: false, depthTest: false }));
+  return new THREE.CanvasTexture(c);
+})();
+// soft glow (no outline) for message pulses, so they never look like jeep markers
+const GLOW_TEX = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const x = c.getContext('2d'), g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.5)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+})();
+function dotSprite(color) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: DOT_TEX, color, sizeAttenuation: false, depthTest: false }));
   sp.scale.set(0.011, 0.011, 1);
   sp.renderOrder = 9;
   return sp;
 }
 
 // ------------------------------------------------------------------ static world
-let STATIC = null, RANGER = null, GATE = null;
+let STATIC = null, GATE = null;
 const pickables = [], rockMeshes = [];
 
 async function buildWorld() {
   STATIC = await (await fetch('/api/static')).json();
-  // ground with gentle colour variation (dry-zone scrub)
-  const gg = new THREE.PlaneGeometry(60000, 60000, 240, 240);
+  const gg = new THREE.PlaneGeometry(60000, 60000, GFX.groundSeg, GFX.groundSeg);
   gg.rotateX(-Math.PI / 2);
   const col = [], c1 = new THREE.Color(0x5f7b34), c2 = new THREE.Color(0x8f8a50), tmp = new THREE.Color();
   const pos = gg.attributes.position;
@@ -106,29 +145,30 @@ async function buildWorld() {
   scene.add(new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ vertexColors: true })));
 
   if (STATIC.sea.length) scene.add(flatMesh(STATIC.sea, 0x2b6f8f, 0.2));
-  for (const w of STATIC.water) if (w.length > 3) scene.add(flatMesh(w, 0x3d7ea6, 0.3, 0.85));
-  // rock outcrops (Yala's granite inselbergs)
-  // rounded granite domes fitted to each OSM outcrop
-  const domeGeo = new THREE.DodecahedronGeometry(1, 2);
+  const waterMat = new THREE.MeshLambertMaterial({ color: 0x3d7ea6, transparent: true, opacity: 0.85 });
+  for (const w of STATIC.water) if (w.length > 3) { const m = flatMesh(w, 0, 0.3); m.material = waterMat; scene.add(m); }
+
+  // rounded granite domes fitted to each OSM rock outcrop
+  const domeGeo = new THREE.DodecahedronGeometry(1, HIGH ? 2 : 1);
   const dp = domeGeo.attributes.position;
-  for (let i = 0; i < dp.count; i++) {           // lumpy surface, flat bottom
+  for (let i = 0; i < dp.count; i++) {
     const x = dp.getX(i), y = dp.getY(i), z = dp.getZ(i);
     const n = 1 + 0.12 * Math.sin(x * 5.1 + z * 3.7) + 0.08 * Math.cos(y * 6.3 + x * 2.1);
     dp.setXYZ(i, x * n, Math.max(y, -0.15) * n, z * n);
   }
   domeGeo.computeVertexNormals();
+  const rockMats = [0.42, 0.45, 0.48, 0.51].map((l) => lambert(new THREE.Color().setHSL(0.08, 0.08, l)));
   for (const r of STATIC.rocks) {
     if (r.length < 4) continue;
     const [x0, y0, x1, y1] = bbox(r);
     const w = Math.max(x1 - x0, 6), d = Math.max(y1 - y0, 6), size = Math.max(w, d);
-    const m = new THREE.Mesh(domeGeo, new THREE.MeshLambertMaterial({
-      color: new THREE.Color().setHSL(0.08, 0.08, 0.42 + (size % 7) * 0.025) }));
+    const m = new THREE.Mesh(domeGeo, rockMats[Math.floor(size) % 4]);
     m.scale.set(w * 0.4, Math.min(4 + size * 0.2, 30), d * 0.4);
     m.position.set((x0 + x1) / 2, 0, (y0 + y1) / 2);
+    m.updateMatrixWorld(); m.matrixAutoUpdate = false;
     scene.add(m);
     rockMeshes.push(m);
   }
-  // park boundary
   for (const ring of STATIC.boundary) {
     const g = new THREE.BufferGeometry().setFromPoints(ring.map(([x, y]) => v3(x, y, 2)));
     scene.add(new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0xffa94d, dashSize: 80, gapSize: 50 }))
@@ -150,11 +190,11 @@ async function buildWorld() {
   const rg = new THREE.BufferGeometry();
   rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
   rg.setIndex(ri); rg.computeVertexNormals();
-  scene.add(new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ color: 0xd9b98a, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 })));
+  scene.add(new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ color: 0xd9b98a, side: THREE.DoubleSide,
+                                                                 polygonOffset: true, polygonOffsetFactor: -2 })));
   scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines),
                                    new THREE.LineBasicMaterial({ color: 0xf6e2b4 })));
-  // place names (real OSM names)
-  for (const p of STATIC.places) {
+  for (const p of STATIC.places) {          // real OSM place names
     if (!/Junction|Entrance|Patanangala|Uraniya|Buthawa|Sithulpawwa/.test(p.name)) continue;
     const s = textSprite(p.name, { size: 30, color: '#f3ead2', bg: 'rgba(30,30,20,.5)', scale: 0.017 });
     s.position.copy(v3(p.x, p.y, 25));
@@ -163,17 +203,15 @@ async function buildWorld() {
   plantTrees();
   // Ranger Control at the Palatupana entrance
   const st = await (await fetch('/api/state')).json();
-  RANGER = st.ranger; GATE = v3(RANGER.x, RANGER.y);
+  GATE = v3(st.ranger.x, st.ranger.y);
   const hq = new THREE.Group();
-  const hut = new THREE.Mesh(new THREE.BoxGeometry(14, 5, 9), new THREE.MeshLambertMaterial({ color: 0xb5651d }));
-  hut.position.y = 2.5;
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(11, 4, 4), new THREE.MeshLambertMaterial({ color: 0x6b3d1f }));
+  const hut = new THREE.Mesh(new THREE.BoxGeometry(14, 5, 9), lambert(0xb5651d)); hut.position.y = 2.5;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(11, 4, 4), lambert(0x6b3d1f));
   roof.position.y = 7; roof.rotation.y = Math.PI / 4;
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 18), new THREE.MeshLambertMaterial({ color: 0xcccccc }));
-  mast.position.set(8, 9, 0);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 18), lambert(0xcccccc)); mast.position.set(8, 9, 0);
   hq.add(hut, roof, mast);
   hq.position.copy(GATE).add(new THREE.Vector3(-25, 0, -20));
-  const lab = textSprite('📡 Ranger Control', { size: 40, color: '#ffe9a8', scale: 0.022 });
+  const lab = textSprite('Ranger Control', { size: 40, color: '#ffe9a8', scale: 0.022 });
   lab.position.set(0, 28, 0); hq.add(lab);
   scene.add(hq);
 }
@@ -181,7 +219,9 @@ async function buildWorld() {
 function plantTrees() {
   const ring = STATIC.boundary.reduce((a, b) => (b.length > a.length ? b : a));
   const [x0, y0, x1, y1] = bbox(ring);
-  const road = new Set(), cell = 20, key = (x, y) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+  const inPark = scanMask(ring, y0, y1, 10);
+  const inSea = STATIC.sea.length ? scanMask(STATIC.sea, y0, y1, 10) : () => false;
+  const road = new Set(), cell = 20, key = (x, y) => Math.floor(x / cell) * 100000 + Math.floor(y / cell);
   for (const pts of STATIC.edges)
     for (let i = 1; i < pts.length; i++) {
       const [ax, ay] = pts[i - 1], [bx, by] = pts[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / 6);
@@ -191,11 +231,9 @@ function plantTrees() {
       }
     }
   const waters = STATIC.water.filter((w) => w.length > 3).map((w) => [bbox(w), w]);
-  const N = 60000;
-  const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
-                                         new THREE.MeshLambertMaterial({ color: 0xffffff }), N);
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.28, 1, 5),
-                                        new THREE.MeshLambertMaterial({ color: 0x5a4632 }), N);
+  const N = GFX.trees;
+  const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), lambert(0xffffff), N);
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.28, 1, 5), lambert(0x5a4632), N);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const greens = [0x4f6b2c, 0x5d7a33, 0x6b7d3a, 0x3f5a2a, 0x7a8445].map((c) => new THREE.Color(c));
   let n = 0, tries = 0, seed = 7;
@@ -203,8 +241,7 @@ function plantTrees() {
   while (n < N && tries < N * 6) {
     tries++;
     const x = x0 + rnd() * (x1 - x0), y = y0 + rnd() * (y1 - y0);
-    if (road.has(key(x, y)) || !pip([x, y], ring)) continue;
-    if (STATIC.sea.length && pip([x, y], STATIC.sea)) continue;
+    if (road.has(key(x, y)) || !inPark(x, y) || inSea(x, y)) continue;
     if (waters.some(([b, w]) => x > b[0] && x < b[2] && y > b[1] && y < b[3] && pip([x, y], w))) continue;
     const h = 3 + rnd() * 6, r = 1.8 + rnd() * 3.2;
     q.identity(); p.set(x, h * 0.6, y); s.set(r, r * 0.75, r);
@@ -218,38 +255,37 @@ function plantTrees() {
   scene.add(canopy, trunk);
 }
 
-// ------------------------------------------------------------------ jeeps
+// ------------------------------------------------------------------ jeeps (shared geometry)
 const jeeps = new Map();
-const JEEP_PAINT = [0x3e5f3a, 0xe8e2d0, 0x2f4d5c, 0x7a5c2e, 0x4d4d4d, 0x8c2f2f];
+const JG = {
+  body: new THREE.BoxGeometry(4.4, 0.75, 1.85), hood: new THREE.BoxGeometry(1.3, 0.35, 1.8),
+  glass: new THREE.BoxGeometry(0.08, 0.6, 1.7), roof: new THREE.BoxGeometry(3.1, 0.09, 1.95),
+  post: new THREE.BoxGeometry(0.07, 1.25, 0.07), wheel: new THREE.CylinderGeometry(0.42, 0.42, 0.3, HIGH ? 12 : 6),
+  head: new THREE.SphereGeometry(0.17, 6, 4),
+};
+const JM = {
+  paint: [0x3e5f3a, 0xe8e2d0, 0x2f4d5c, 0x7a5c2e, 0x4d4d4d, 0x8c2f2f].map(lambert),
+  dark: lambert(0x1c1c1c), glass: lambert(0x9fc6d8),
+  skin: [0xf1c27d, 0xc68642, 0x8d5524, 0xffdbac].map(lambert),
+  roof: Object.fromEntries(Object.entries(STATE_COLOR).map(([k, c]) => [k, lambert(c)])),
+};
 function makeJeep(name) {
   const g = new THREE.Group();
-  const idx = parseInt(name.slice(4)) || 0;
-  const paint = new THREE.MeshLambertMaterial({ color: JEEP_PAINT[idx % JEEP_PAINT.length] });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x1c1c1c });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.75, 1.85), paint); body.position.y = 0.85;
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.35, 1.8), paint); hood.position.set(1.5, 1.35, 0);
-  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.6, 1.7),
-                               new THREE.MeshLambertMaterial({ color: 0x9fc6d8 })); glass.position.set(0.85, 1.75, 0);
-  const roofMat = new THREE.MeshLambertMaterial({ color: STATE_COLOR.ROAM });
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.09, 1.95), roofMat); roof.position.set(-0.6, 2.45, 0);
-  g.add(body, hood, glass, roof);
-  for (const [x, z] of [[0.8, 0.9], [0.8, -0.9], [-2.0, 0.9], [-2.0, -0.9]]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.25, 0.07), dark); post.position.set(x, 1.85, z); g.add(post);
-  }
-  for (const [x, z] of [[1.35, 0.95], [1.35, -0.95], [-1.35, 0.95], [-1.35, -0.95]]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.3, 12), dark);
-    w.rotation.x = Math.PI / 2; w.position.set(x, 0.42, z); g.add(w);
-  }
-  const skin = [0xf1c27d, 0xc68642, 0x8d5524, 0xffdbac];
-  for (let k = 0; k < 4; k++) {        // tourists' heads
-    const h = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6),
-                             new THREE.MeshLambertMaterial({ color: skin[(idx + k) % 4] }));
-    h.position.set(-0.2 - (k >> 1) * 1.0, 1.75, k % 2 ? 0.45 : -0.45); g.add(h);
-  }
+  const idx = parseInt(name.slice(4)) || 0, paint = JM.paint[idx % JM.paint.length];
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
+  add(JG.body, paint, 0, 0.85, 0);
+  add(JG.hood, paint, 1.5, 1.35, 0);
+  add(JG.glass, JM.glass, 0.85, 1.75, 0);
+  const roof = add(JG.roof, JM.roof.ROAM, -0.6, 2.45, 0);
+  if (HIGH) for (const [x, z] of [[0.8, 0.9], [0.8, -0.9], [-2.0, 0.9], [-2.0, -0.9]]) add(JG.post, JM.dark, x, 1.85, z);
+  for (const [x, z] of [[1.35, 0.95], [1.35, -0.95], [-1.35, 0.95], [-1.35, -0.95]])
+    add(JG.wheel, JM.dark, x, 0.42, z).rotation.x = Math.PI / 2;
+  for (let k = 0; k < (HIGH ? 4 : 2); k++)     // tourists
+    add(JG.head, JM.skin[(idx + k) % 4], -0.2 - (k >> 1) * 1.0, 1.75, k % 2 ? 0.45 : -0.45);
   const marker = dotSprite(STATE_COLOR.ROAM); marker.position.y = 7;
   const label = textSprite(name.slice(4), { size: 40, scale: 0.02 }); label.position.y = 11;
   g.add(marker, label);
-  g.userData = { name, roofMat, marker, label };
+  g.userData = { name, roof, marker, label, key: 'ROAM' };
   scene.add(g);
   pickables.push(g);
   return g;
@@ -258,293 +294,386 @@ function makeJeep(name) {
 // ------------------------------------------------------------------ animals
 const animals = new Map();
 const downRay = new THREE.Raycaster(), DOWN = new THREE.Vector3(0, -1, 0);
+const RING_GEO = new THREE.RingGeometry(66, 70, 64);
 function makeAnimal(a) {
   const g = new THREE.Group();
-  const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
   if (a.sp === 'leopard') {
-    const fur = mat(0xd9a441);
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.1, 4, 10), fur);
-    body.rotation.z = Math.PI / 2; body.position.y = 0.75;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10), fur); head.position.set(0.85, 0.95, 0);
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.0), fur);
-    tail.position.set(-1.05, 0.7, 0); tail.rotation.z = 1.1;
-    g.add(body, head, tail);
-    for (const [x, z] of [[0.45, 0.18], [0.45, -0.18], [-0.45, 0.18], [-0.45, -0.18]]) {
-      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.6), fur); l.position.set(x, 0.3, z); g.add(l);
-    }
-    const spot = mat(0x3b2a14);
-    for (let k = 0; k < 10; k++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), spot);
-      s.position.set(-0.6 + k * 0.13, 0.95 + (k % 2) * 0.08, (k % 3 - 1) * 0.22); g.add(s);
-    }
+    const fur = lambert(0xd9a441), spot = lambert(0x3b2a14);
+    add(new THREE.CapsuleGeometry(0.32, 1.1, 4, 10), fur, 0, 0.75, 0).rotation.z = Math.PI / 2;
+    add(new THREE.SphereGeometry(0.26, 12, 10), fur, 0.85, 0.95, 0);
+    add(new THREE.CylinderGeometry(0.05, 0.07, 1.0), fur, -1.05, 0.7, 0).rotation.z = 1.1;
+    const leg = new THREE.CylinderGeometry(0.07, 0.07, 0.6);
+    for (const [x, z] of [[0.45, 0.18], [0.45, -0.18], [-0.45, 0.18], [-0.45, -0.18]]) add(leg, fur, x, 0.3, z);
+    const sg = new THREE.SphereGeometry(0.07, 6, 4);
+    for (let k = 0; k < 10; k++) add(sg, spot, -0.6 + k * 0.13, 0.95 + (k % 2) * 0.08, (k % 3 - 1) * 0.22);
     g.scale.setScalar(1.3);
   } else if (a.sp === 'elephant') {
-    const skin = mat(0x7d7774);
-    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), skin);
-    body.scale.set(1.8, 1.25, 1.15); body.position.y = 2.2;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.75, 14, 10), skin); head.position.set(1.95, 2.6, 0);
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.25, 2.0), skin);
-    trunk.position.set(2.55, 1.6, 0); trunk.rotation.z = 0.25;
-    g.add(body, head, trunk);
-    for (const z of [0.65, -0.65]) {
-      const ear = new THREE.Mesh(new THREE.CircleGeometry(0.65, 12), skin);
-      ear.position.set(1.7, 2.7, z); ear.rotation.y = Math.PI / 2; g.add(ear);
-    }
-    for (const [x, z] of [[1, 0.6], [1, -0.6], [-1, 0.6], [-1, -0.6]]) {
-      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.6), skin); l.position.set(x, 0.8, z); g.add(l);
-    }
+    const skin = lambert(0x7d7774);
+    add(new THREE.SphereGeometry(1, 16, 12), skin, 0, 2.2, 0).scale.set(1.8, 1.25, 1.15);
+    add(new THREE.SphereGeometry(0.75, 14, 10), skin, 1.95, 2.6, 0);
+    add(new THREE.CylinderGeometry(0.14, 0.25, 2.0), skin, 2.55, 1.6, 0).rotation.z = 0.25;
+    const ear = new THREE.CircleGeometry(0.65, 12);
+    for (const z of [0.65, -0.65]) add(ear, skin, 1.7, 2.7, z).rotation.y = Math.PI / 2;
+    const leg = new THREE.CylinderGeometry(0.32, 0.32, 1.6);
+    for (const [x, z] of [[1, 0.6], [1, -0.6], [-1, 0.6], [-1, -0.6]]) add(leg, skin, x, 0.8, z);
   } else {
-    const fur = mat(0x1d1a18);
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 10), fur);
-    body.scale.set(1.4, 0.9, 0.9); body.position.y = 0.7;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 10, 8), fur); head.position.set(0.9, 0.85, 0);
-    const snout = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), mat(0xbfa88a)); snout.position.set(1.2, 0.8, 0);
-    g.add(body, head, snout);
+    const fur = lambert(0x1d1a18);
+    add(new THREE.SphereGeometry(0.6, 12, 10), fur, 0, 0.7, 0).scale.set(1.4, 0.9, 0.9);
+    add(new THREE.SphereGeometry(0.33, 10, 8), fur, 0.9, 0.85, 0);
+    add(new THREE.SphereGeometry(0.15, 8, 6), lambert(0xbfa88a), 1.2, 0.8, 0);
   }
   const ringMat = new THREE.MeshBasicMaterial({ color: 0x4fd68a, transparent: true, opacity: 0.5, side: THREE.DoubleSide });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(66, 70, 72), ringMat);
+  const ring = new THREE.Mesh(RING_GEO, ringMat);
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.6;
   scene.add(ring);
-  g.userData = { name: a.n, ring, ringMat, badge: null, badgeText: '' };
+  g.userData = { name: a.n, ring, ringMat, badge: null, badgeText: '', h: 0, hx: null };
   scene.add(g);
   pickables.push(g);
   return g;
 }
 function animalBadge(g, text, color) {
-  if (g.userData.badgeText === text) return;
-  if (g.userData.badge) g.remove(g.userData.badge);
-  const b = textSprite(text, { size: 40, bg: color, scale: 0.032 });
-  b.position.y = 14; g.add(b);
-  g.userData.badge = b; g.userData.badgeText = text;
+  const u = g.userData;
+  if (u.badgeText === text + color) return;
+  if (u.badge) { g.remove(u.badge); disposeSprite(u.badge); }
+  u.badge = textSprite(text, { size: 40, bg: color, scale: 0.022 });
+  u.badge.position.y = 14; g.add(u.badge);
+  u.badgeText = text + color;
 }
 
 // ------------------------------------------------------------------ message beams
 const beams = [];
-let lastBeam = 0;
+let lastBeam = -1;
 function posOf(name) {
   const n = name.toLowerCase();
   if (n === 'ranger') return GATE ? GATE.clone().add(new THREE.Vector3(-25, 18, -20)) : null;
   const j = jeeps.get(n);
-  if (j) return j.position.clone().add(new THREE.Vector3(0, 3, 0));
+  if (j && j.visible) return j.position.clone().add(new THREE.Vector3(0, 3, 0));
   for (const [an, g] of animals) if (an.toLowerCase() === n) return g.position.clone().add(new THREE.Vector3(0, 3, 0));
   return null;
 }
+function arc(p0, p1) {
+  const d = p0.distanceTo(p1), mid = p0.clone().lerp(p1, 0.5); mid.y += 30 + d * 0.18;
+  return new THREE.QuadraticBezierCurve3(p0, mid, p1);
+}
 function addBeams(list) {
+  const now = performance.now(), cam = camera.position.distanceTo(controls.target);
   for (const b of list) {
     if (b.id <= lastBeam) continue;
     lastBeam = b.id;
     const p0 = posOf(b.from); if (!p0) continue;
-    const color = BEAM_COLOR[b.perf] || 0xffffff;
-    const targets = b.to.slice(0, 120);
-    for (const t of targets) {
+    const color = BEAM_COLOR[b.perf] || 0xffffff, phone = b.perf === 'phone';
+    for (const t of b.to.slice(0, phone ? 120 : 40)) {
       const p1 = posOf(t); if (!p1) continue;
-      const d = p0.distanceTo(p1);
-      const mid = p0.clone().lerp(p1, 0.5); mid.y += 30 + d * 0.18;
-      const pts = new THREE.QuadraticBezierCurve3(p0, mid, p1).getPoints(28);
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1, depthTest: false }));
-      line.renderOrder = 8;
-      scene.add(line);
-      beams.push({ obj: line, born: performance.now(), life: b.perf === 'phone' ? 2600 : 1600 });
+      const curve = arc(p0, p1);
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, fog: false, toneMapped: false });
+      let obj;
+      if (phone) {      // thick tube so phone calls are visible from any zoom
+        const r = Math.min(Math.max(0.25, cam * 0.0016), p0.distanceTo(p1) * 0.01 + 0.25);
+        obj = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, r, 4, false), mat);
+      } else {
+        obj = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(20)),
+                             new THREE.LineBasicMaterial({ color, transparent: true, depthTest: false }));
+        mat.dispose();
+      }
+      obj.renderOrder = 8;
+      scene.add(obj);
+      beams.push({ obj, born: now, life: phone ? 4500 : 1600 });
+      if (phone) {     // a pulse travels from caller to receiver: the message itself
+        const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW_TEX, color: 0xffc4bc, transparent: true,
+          opacity: 0.45, sizeAttenuation: false, depthTest: false, depthWrite: false, fog: false }));
+        dot.scale.set(0.009, 0.009, 1); dot.renderOrder = 7;
+        scene.add(dot);
+        beams.push({ obj: dot, born: now, life: 4500, curve, sprite: true });
+      }
     }
-    if (b.perf === 'phone') {        // expanding ring around the caller
+    if (phone) {       // expanding ring around the caller
       const r = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48),
-        new THREE.MeshBasicMaterial({ color, transparent: true, side: THREE.DoubleSide, depthTest: false }));
-      r.rotation.x = -Math.PI / 2; r.position.copy(p0).setY(2);
+        new THREE.MeshBasicMaterial({ color, transparent: true, side: THREE.DoubleSide, depthTest: false, fog: false }));
+      r.rotation.x = -Math.PI / 2; r.position.copy(p0).setY(2); r.renderOrder = 8;
       scene.add(r);
-      beams.push({ obj: r, born: performance.now(), life: 2600, grow: true });
+      beams.push({ obj: r, born: now, life: 3000, grow: Math.min(900, cam * 0.35) });
     }
   }
+}
+function clearBeams() {
+  for (const b of beams) { scene.remove(b.obj); if (!b.sprite) b.obj.geometry.dispose(); b.obj.material.dispose(); }
+  beams.length = 0;
 }
 function updateBeams(now) {
   for (let i = beams.length - 1; i >= 0; i--) {
     const b = beams[i], k = (now - b.born) / b.life;
-    if (k >= 1) { scene.remove(b.obj); b.obj.geometry.dispose(); beams.splice(i, 1); continue; }
-    b.obj.material.opacity = 1 - k;
-    if (b.grow) b.obj.scale.setScalar(20 + k * 900);
+    if (k >= 1) { scene.remove(b.obj); if (!b.sprite) b.obj.geometry.dispose(); b.obj.material.dispose(); beams.splice(i, 1); continue; }
+    b.obj.material.opacity = (b.sprite ? 0.45 : 1) * (k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4);
+    if (b.curve) b.obj.position.copy(b.curve.getPoint(Math.min(1, (k % 0.33) / 0.3)));
+    if (b.grow) b.obj.scale.setScalar(b.grow * (0.05 + k));
   }
 }
 
 // ------------------------------------------------------------------ camera moves
 let fly = null, following = null;
-function flyTo(target, offset) {
+function flyTo(target, offset, ms = 1400) {
   following = null; $('follow').value = '';
-  fly = { t0: performance.now(), from: controls.target.clone(), to: target.clone(),
+  fly = { t0: performance.now(), ms, from: controls.target.clone(), to: target.clone(),
           cfrom: camera.position.clone(), cto: target.clone().add(offset) };
 }
 window.view = (which) => {
   if (which === 'overview') flyTo(new THREE.Vector3(0, 0, 1000), new THREE.Vector3(0, 15000, 10000));
-  if (which === 'gate' && GATE) flyTo(GATE, new THREE.Vector3(-220, 160, 260));
+  if (which === 'gate' && GATE) flyTo(GATE, new THREE.Vector3(-150, 120, 170));
 };
-window.followJeep = (name) => {
+function followJeep(name) {
   if (!name) { following = null; return; }
-  const j = jeeps.get(name); if (!j) return;
+  const j = jeeps.get(name); if (!j || !j.visible) return;
   fly = null; following = name;
   controls.target.copy(j.position);
   camera.position.copy(j.position).add(new THREE.Vector3(-35, 22, 35));
-};
-function focusAnimal(name) {
+}
+$('follow').onchange = (e) => followJeep(e.target.value);
+function focusAnimal(name, dist = 1) {
   const g = animals.get(name); if (!g) return;
-  flyTo(g.position, new THREE.Vector3(-110, 70, 110));
+  flyTo(g.position, new THREE.Vector3(-110, 70, 110).multiplyScalar(dist));
 }
 
-// ------------------------------------------------------------------ controls (HUD)
-window.run = async (mode) => {
+// ------------------------------------------------------------------ controls
+const api = (path) => fetch(path, { method: 'POST' }).then((r) => r.json());
+let paused = false, epoch = null;
+const PLAY = '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor"/></svg>';
+const PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 4v16M17 4v16"/></svg>';
+$('pauseBtn').innerHTML = PAUSE;
+async function run(mode) {
   const seed = $('sameSeed').checked ? '&seed=7' : '';
-  await fetch(`/api/reset?mode=${mode}&jeeps=${$('jeeps').value}${seed}`, { method: 'POST' });
-  for (const b of beams) scene.remove(b.obj);
-  beams.length = 0;
+  resetView();
+  await api(`/api/reset?mode=${mode}&jeeps=${$('jeeps').value}${seed}`);
+  if (paused) togglePause();
+}
+for (const b of $('modeSeg').querySelectorAll('button')) b.onclick = () => run(b.dataset.mode);
+const setSpeed = () => api(`/api/speed?x=${$('speed').value}&pause=${paused ? 1 : 0}`);
+function togglePause() { paused = !paused; $('pauseBtn').innerHTML = paused ? PLAY : PAUSE; setSpeed(); }
+$('speed').onchange = setSpeed;
+$('pauseBtn').onclick = togglePause;
+$('callBtn').onclick = async () => {
+  const r = await api('/api/call');
+  setTimeout(() => focusAnimal(r.animal, 9), 150);    // wide enough to see the calls spread
 };
-let paused = false;
-window.setSpeed = async () => {
-  await fetch(`/api/speed?x=${$('speed').value}&pause=${paused ? 1 : 0}`, { method: 'POST' });
+$('jeeps').oninput = (e) => ($('jv').textContent = e.target.value);
+$('quality').value = QUALITY;
+$('quality').onchange = (e) => { localStorage.setItem('yala-quality', e.target.value); location.reload(); };
+$('setBtn').onclick = (e) => { e.stopPropagation(); $('settings').classList.toggle('open'); };
+$('settings').onclick = (e) => e.stopPropagation();
+addEventListener('click', () => $('settings').classList.remove('open'));
+$('panelBtn').onclick = () => $('side').classList.toggle('hidden');
+let tab = 'overview', logKind = 'events';
+for (const b of $('tabs').querySelectorAll('button')) b.onclick = () => {
+  tab = b.dataset.tab;
+  for (const x of $('tabs').querySelectorAll('button')) x.classList.toggle('on', x === b);
+  for (const p of document.querySelectorAll('.pane')) p.classList.toggle('on', p.id === 'p-' + tab);
+  hudPanel(true);
 };
-window.togglePause = async () => { paused = !paused; $('pause').textContent = paused ? '▶' : '⏸'; setSpeed(); };
-window.phoneCall = async () => {
-  const r = await (await fetch('/api/call', { method: 'POST' })).json();
-  setTimeout(() => focusAnimal(r.animal), 300);
+for (const b of $('logChips').querySelectorAll('button')) b.onclick = () => {
+  logKind = b.dataset.log;
+  for (const x of $('logChips').querySelectorAll('button')) x.classList.toggle('on', x === b);
+  hudPanel(true);
 };
 
+// A new run: drop every jeep and beam so nothing slides across the map to the gate.
+function resetView() {
+  for (const g of jeeps.values()) { g.visible = false; g.userData.to = null; }
+  clearBeams();
+  for (const t of [...$('toasts').children]) t.remove();
+  following = null; $('follow').value = '';
+}
+
 // ------------------------------------------------------------------ state sync
-let S = null, lastPoll = performance.now(), pollGap = 100;
+let S = null, lastPoll = performance.now(), pollGap = 100, lastEvent = null;
 async function poll() {
   try {
     const t0 = performance.now();
     S = await (await fetch('/api/state')).json();
     pollGap = Math.min(400, Math.max(60, t0 - lastPoll)); lastPoll = t0;
-    syncJeeps(); syncAnimals(); addBeams(S.beams); hud();
-  } catch (e) { /* server restarting */ }
+    if (S.epoch !== epoch) {
+      if (epoch !== null) resetView();
+      epoch = S.epoch; lastEvent = null;
+    }
+    syncJeeps(); syncAnimals(); addBeams(S.beams); toasts(); hudTop();
+  } catch (e) { window.__err = String(e && e.stack); console.warn(e); }
   setTimeout(poll, 100);
 }
 function syncJeeps() {
-  const alive = new Set();
+  const now = performance.now();
   for (const j of S.jeeps) {
-    alive.add(j.n);
     let g = jeeps.get(j.n);
     if (!g) {
-      g = makeJeep(j.n); jeeps.set(j.n, g);
-      g.position.set(j.x, 0, j.y); g.rotation.y = -j.yaw;
+      g = makeJeep(j.n); jeeps.set(j.n, g); g.visible = false;
       const o = document.createElement('option'); o.value = o.textContent = j.n; $('follow').appendChild(o);
     }
     const u = g.userData;
-    u.from = { x: g.position.x, z: g.position.z, yaw: -g.rotation.y };
+    if (!g.visible || !u.to) {        // just entered the park: appear at the gate, no sliding
+      g.position.set(j.x, 0.55, j.y); g.rotation.y = -j.yaw;
+      u.from = { x: j.x, z: j.y, yaw: j.yaw };
+    } else {
+      u.from = { x: g.position.x, z: g.position.z, yaw: -g.rotation.y };
+    }
     u.to = { x: j.x, z: j.y, yaw: j.yaw };
-    u.t0 = performance.now();
+    u.t0 = now;
     const key = j.ut ? 'TURN' : j.sp ? 'SPEED' : j.st;
-    u.roofMat.color.setHex(STATE_COLOR[key] || STATE_COLOR.ROAM);
-    u.marker.material.color.setHex(STATE_COLOR[key] || STATE_COLOR.ROAM);
+    if (key !== u.key && STATE_COLOR[key]) {
+      u.key = key; u.roof.material = JM.roof[key]; u.marker.material.color.setHex(STATE_COLOR[key]);
+    }
     u.info = j;
     g.visible = true;
   }
-  for (const [n, g] of jeeps) if (!alive.has(n)) g.visible = false;
+  const alive = new Set(S.jeeps.map((j) => j.n));
+  for (const [n, g] of jeeps) if (!alive.has(n) && g.visible) { g.visible = false; g.userData.to = null; }
 }
 function syncAnimals() {
+  const now = performance.now();
   for (const a of S.animals) {
     let g = animals.get(a.n);
     if (!g) { g = makeAnimal(a); animals.set(a.n, g); g.position.set(a.x, 0, a.y); }
     const u = g.userData;
-    u.from = { x: g.position.x, z: g.position.z }; u.to = { x: a.x, z: a.y }; u.t0 = performance.now();
-    // stand on top of a rock outcrop if there is one (leopards love them)
-    downRay.set(new THREE.Vector3(a.x, 400, a.y), DOWN);
-    const hit = downRay.intersectObjects(rockMeshes, false)[0];
-    u.h = hit ? hit.point.y : 0;
+    u.from = { x: g.position.x, z: g.position.z }; u.to = { x: a.x, z: a.y }; u.t0 = now;
+    if (u.hx !== a.x || u.hy !== a.y) {   // stand on a rock outcrop if there is one (raycast only when moved)
+      downRay.set(new THREE.Vector3(a.x, 400, a.y), DOWN);
+      const hit = downRay.intersectObjects(rockMeshes, false)[0];
+      u.h = hit ? hit.point.y : 0; u.hx = a.x; u.hy = a.y;
+    }
     g.rotation.y = -a.yaw;
-    const shown = a.st !== 'HIDDEN';
-    g.visible = shown; u.ring.visible = a.st === 'VISIBLE' || a.st === 'ONROAD';
+    g.visible = a.st !== 'HIDDEN';
+    u.ring.visible = a.st === 'VISIBLE' || a.st === 'ONROAD';
     u.ring.position.set(a.x, 0.6, a.y);
     const k = Math.min(1, a.stress / a.flee_at);
     u.ringMat.color.setHSL((1 - k) * 0.33, 0.85, 0.5);
-    const over = a.crowd > a.ok;
-    const txt = a.st === 'FLEEING' ? `${ICON[a.sp]} 💨 fleeing` :
-                `${ICON[a.sp]} ${a.crowd}/${a.ok} 🚙${a.st === 'ONROAD' ? ' ⛔ on road' : ''}`;
-    animalBadge(g, txt, a.st === 'FLEEING' ? 'rgba(160,30,20,.9)' : over ? 'rgba(200,60,40,.85)' : 'rgba(30,110,60,.85)');
+    const txt = a.st === 'FLEEING' ? `${SYMBOL[a.sp]} ↗` :
+                `${SYMBOL[a.sp]} ${a.crowd}/${a.ok}${a.st === 'ONROAD' ? ' ⛔' : ''}`;
+    animalBadge(g, txt, a.st === 'FLEEING' ? 'rgba(160,30,20,.9)' : a.crowd > a.ok ? 'rgba(190,60,40,.88)' : 'rgba(30,100,60,.88)');
     u.info = a;
   }
 }
 
-// ------------------------------------------------------------------ HUD
-const KPI = [['peak_crowd', 'peak jeeps at one animal'], ['flee_events', 'animals fled'],
-             ['speeding_trips', 'speeding trips'], ['wasted_trips', 'wasted trips'],
-             ['crowded_min', 'crowded minutes'], ['jam_min', 'jeep-min stuck'],
-             ['leopard_seen_pct', '% saw a leopard', '%'], ['messages', 'messages']];
-function hud() {
-  const b = $('mode');
-  b.className = 'badge ' + S.mode;
-  b.textContent = S.mode === 'free' ? 'FREE-FOR-ALL' : 'COORDINATED (Ranger CNP)';
-  $('clock').textContent = S.clock + (S.running ? '' : ' · session over');
-  $('prog').style.width = (100 * S.t / S.session) + '%';
-  $('kpis').innerHTML = KPI.map(([k, l, u]) => `<div class="kpi"><b>${S.kpi[k]}${u || ''}</b><small>${l}</small></div>`).join('');
-  // comparison
-  const R = S.results, f = R.free, c = R.coord;
-  const rows = [['jeeps', 'jeeps in park', 0], ['peak_crowd', 'peak jeeps at one animal', -1],
-    ['flee_events', 'animals fled', -1], ['crowded_min', 'crowded minutes', -1],
-    ['speeding_trips', 'speeding trips', -1], ['wasted_trips', 'wasted trips', -1],
-    ['jam_min', 'jeep-minutes stuck', -1], ['leopard_seen_pct', '% saw a leopard', 1],
-    ['any_seen_pct', '% saw any animal', 1], ['messages', 'messages exchanged', 0]];
-  $('cmp').innerHTML = (!f && !c) ? '<tr><td class="muted">Run both modes (same scenario) to compare.</td></tr>' :
-    '<tr><th></th><th>free-for-all</th><th>coordinated</th></tr>' + rows.map(([k, l, better]) => {
-      const fv = f ? f[k] : '–', cv = c ? c[k] : '–';
-      const cls = f && c && better ? (better * (cv - fv) > 0 ? 'good' : cv === fv ? '' : 'bad') : '';
-      return `<tr><td>${l}</td><td>${fv}</td><td class="${cls}">${cv}</td></tr>`;
-    }).join('');
-  // butterfly chains
-  $('chains').innerHTML = S.cascades.length ? S.cascades.slice().reverse().map(chain).join('') :
-    '<div class="muted">Waiting for the first sighting… (or press 📞 Phone call)</div>';
-  // lists
-  $('instr').innerHTML = S.instructions.length ? S.instructions.slice().reverse().map((t) => `<div>${t}</div>`).join('') :
-    `<div class="muted">${S.mode === 'free' ? 'No coordinator in free-for-all: drivers phone each other and race.' : 'Waiting for the first sighting report…'}</div>`;
-  $('events').innerHTML = S.events.slice().reverse().map((e) =>
-    `<div><span class="muted">${e.t}</span> <span class="ev-${e.kind}">${e.text}</span></div>`).join('');
-  $('msgs').innerHTML = S.messages.slice().reverse().map((m) =>
-    `<div><span class="muted">${m.t}</span> <span class="perf p-${m.perf}">${m.perf}</span>${m.from} → ${m.to}: <span class="muted">${m.text}</span></div>`).join('');
-  // animals panel
-  $('animals').innerHTML = S.animals.map((a) => {
-    const k = Math.min(1, a.stress / a.flee_at), hue = Math.round((1 - k) * 120);
-    const st = { HIDDEN: 'not seen yet / hiding', VISIBLE: `${a.crowd}/${a.ok} jeeps`, FLEEING: 'fleeing!', ONROAD: 'ON THE ROAD' }[a.st];
-    return `<div class="animal" onclick="focusAnimal('${a.n}')"><span>${ICON[a.sp]} ${a.n}<br><small class="muted">${st}</small></span>
-            <div class="bar" title="stress"><div style="width:${k * 100}%;background:hsl(${hue},80%,50%)"></div></div></div>`;
-  }).join('');
-}
-window.focusAnimal = focusAnimal;
-function chain(c) {
-  const free = c.kind === 'phone call';
-  const steps = [`<b>${c.t}</b> ${c.origin} sees ${ICON[c.species]} ${c.species} ${c.place}`];
-  if (free) {
-    steps.push(`📞 phones <b>${c.calls}</b> drivers`);
-    steps.push(`<b>${c.responders.length}</b> jeeps race there (<span class="bad">${c.speeding} speeding</span>)`);
-  } else {
-    steps.push('📡 reports only to Ranger Control');
-    steps.push(`Contract-Net: <b>${c.responders.length}</b> jeeps given viewing slots`);
+// ------------------------------------------------------------------ toasts (key events only)
+const TOAST_KINDS = { call: 'call', flee: 'flee', jam: '', road: '', scenario: '', report: 'award' };
+function toasts() {
+  const ev = S.events;
+  if (lastEvent === null) { lastEvent = ev.length ? ev[ev.length - 1] : 'none'; return; }
+  let i = ev.length; while (i > 0 && ev[i - 1] !== lastEvent && JSON.stringify(ev[i - 1]) !== JSON.stringify(lastEvent)) i--;
+  const fresh = ev.slice(i).filter((e) => e.kind in TOAST_KINDS).slice(-3);
+  if (ev.length) lastEvent = ev[ev.length - 1];
+  for (const e of fresh) {
+    const el = document.createElement('div');
+    el.className = 'toast ' + TOAST_KINDS[e.kind];
+    el.innerHTML = `<span class="muted">${e.t}</span>&nbsp; ${e.text}`;
+    $('toasts').prepend(el);
+    while ($('toasts').children.length > 3) $('toasts').lastChild.remove();
+    setTimeout(() => { el.style.opacity = 0; setTimeout(() => el.remove(), 450); }, 4500);
   }
-  steps.push(`peak <b class="${c.peak_crowd > 3 ? 'bad' : 'good'}">${c.peak_crowd}</b> jeeps at the animal`);
-  steps.push(c.fled ? `<span class="bad">animal FLED at ${c.fled}</span>` : '<span class="good">animal stays calm</span>');
-  steps.push(`${c.wasted} wasted trips · ${c.jam_min} jeep-min stuck`);
-  return `<div class="chain ${free ? '' : 'coord'}">` +
-    steps.map((s, i) => `<div class="step">${i ? '<span class="arrow">↳</span>' : ''}<span>${s}</span></div>`).join('') + '</div>';
 }
 
-// ------------------------------------------------------------------ hover tooltip
+// ------------------------------------------------------------------ HUD (cheap: top bar every poll, panel twice a second)
+const setHTML = (el, html) => { if (el._h !== html) { el.innerHTML = html; el._h = html; } };
+function hudTop() {
+  for (const b of $('modeSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.mode === S.mode);
+  $('clock').textContent = S.clock + (S.running ? '' : ' end');
+  $('prog').style.width = (100 * S.t / S.session) + '%';
+  hudAnimals();
+}
+let animalRows = null;
+function hudAnimals() {
+  if (!animalRows) {          // built once, so clicks are never lost to a re-render
+    animalRows = {};
+    for (const a of S.animals) {
+      const row = document.createElement('div');
+      row.className = 'animal';
+      row.innerHTML = `<div>${SPECIES[a.sp]} ${a.n.split('_')[1]}<span class="s"></span></div><div class="meter" title="stress"><u></u></div>`;
+      row.onclick = () => focusAnimal(a.n);
+      $('animals').appendChild(row);
+      animalRows[a.n] = { s: row.querySelector('.s'), m: row.querySelector('u') };
+    }
+  }
+  for (const a of S.animals) {
+    const r = animalRows[a.n]; if (!r) continue;
+    const k = Math.min(1, a.stress / a.flee_at);
+    const st = { HIDDEN: 'hidden', VISIBLE: `${a.crowd}/${a.ok} jeeps`, FLEEING: 'fleeing', ONROAD: 'blocking the road' }[a.st];
+    if (r.s.textContent !== st) r.s.textContent = st;
+    r.m.style.width = (k * 100) + '%';
+    r.m.style.background = `hsl(${Math.round((1 - k) * 120)},70%,50%)`;
+  }
+}
+const KPI = [['peak_crowd', 'peak jeeps at an animal'], ['flee_events', 'animals fled'],
+             ['speeding_trips', 'speeding trips'], ['wasted_trips', 'wasted trips'],
+             ['crowded_min', 'crowded minutes'], ['jam_min', 'jeep-minutes stuck'],
+             ['leopard_seen_pct', 'saw a leopard', '%'], ['messages', 'ACL messages']];
+const CMP = [['jeeps', 'Jeeps in park', 0], ['peak_crowd', 'Peak jeeps at an animal', -1],
+  ['flee_events', 'Animals fled', -1], ['crowded_min', 'Crowded minutes', -1],
+  ['speeding_trips', 'Speeding trips', -1], ['wasted_trips', 'Wasted trips', -1],
+  ['jam_min', 'Jeep-minutes stuck', -1], ['leopard_seen_pct', 'Saw a leopard (%)', 1],
+  ['any_seen_pct', 'Saw any animal (%)', 1], ['messages', 'Messages exchanged', 0]];
+function hudPanel(force) {
+  if (!S || ($('side').classList.contains('hidden') && !force)) return;
+  if (tab === 'overview') {
+    setHTML($('kpis'), KPI.map(([k, l, u]) => `<div class="kpi"><b>${S.kpi[k]}${u || ''}</b><small>${l}</small></div>`).join(''));
+    setHTML($('chains'), S.cascades.length ? S.cascades.slice(-3).reverse().map(chain).join('') :
+      '<div class="muted">No sighting yet. Press Phone call to start one.</div>');
+  } else if (tab === 'compare') {
+    const f = S.results.free, c = S.results.coord;
+    setHTML($('cmp'), (!f && !c) ? '<tr><td>Run both modes with the same scenario to compare.</td></tr>' :
+      '<tr><th></th><th>Free</th><th>Coordinated</th></tr>' + CMP.map(([k, l, better]) => {
+        const fv = f ? f[k] : '-', cv = c ? c[k] : '-';
+        const cls = f && c && better ? (better * (cv - fv) > 0 ? 'good' : cv === fv ? '' : 'bad') : '';
+        return `<tr><td>${l}</td><td>${fv}</td><td class="${cls}">${cv}</td></tr>`;
+      }).join(''));
+  } else if (tab === 'ranger') {
+    setHTML($('instr'), S.instructions.length ? S.instructions.slice().reverse().map((t) => `<div>${t}</div>`).join('') :
+      `<div class="muted">${S.mode === 'free' ? 'No coordinator in free-for-all mode. Drivers phone each other and race.' : 'Waiting for the first sighting report.'}</div>`);
+  } else {
+    setHTML($('log'), logKind === 'events'
+      ? S.events.slice().reverse().map((e) => `<div><span class="t">${e.t}</span><span class="k-${e.kind}">${e.text}</span></div>`).join('')
+      : S.messages.slice().reverse().map((m) => `<div><span class="t">${m.t}</span><span class="p-${m.perf}">${m.perf}</span> ${m.from} → ${m.to}<br><span class="muted">${m.text}</span></div>`).join(''));
+  }
+}
+setInterval(() => hudPanel(false), 500);
+function chain(c) {
+  const free = c.kind === 'phone call';
+  const steps = [`<b>${c.t}</b> ${c.origin} sees ${c.species} ${c.place}`];
+  if (free) {
+    steps.push(`phones <b>${c.calls}</b> drivers`);
+    steps.push(`<b>${c.responders.length}</b> jeeps race there, <span class="bad">${c.speeding} speeding</span>`);
+  } else {
+    steps.push('reports only to Ranger Control');
+    steps.push(`Contract-Net gives <b>${c.responders.length}</b> jeeps viewing slots`);
+  }
+  steps.push(`peak <b class="${c.peak_crowd > 3 ? 'bad' : 'good'}">${c.peak_crowd}</b> jeeps at the animal`);
+  steps.push(c.fled ? `<span class="bad">animal fled at ${c.fled}</span>` : '<span class="good">animal stays calm</span>');
+  steps.push(`${c.wasted} wasted trips, ${c.jam_min} jeep-min stuck`);
+  return `<div class="chain ${free ? '' : 'coord'}">` + steps.map((s) => `<div>${s}</div>`).join('') + '</div>';
+}
+
+// ------------------------------------------------------------------ hover tooltip (throttled)
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
-addEventListener('mousemove', (e) => {
+let hoverAt = 0;
+renderer.domElement.addEventListener('mousemove', (e) => {
+  const now = performance.now(); if (now - hoverAt < 80) return; hoverAt = now;
   mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(mouse, camera);
   const hit = ray.intersectObjects(pickables.filter((p) => p.visible), true)[0];
   const tip = $('tip');
-  if (!hit) { tip.style.display = 'none'; return; }
-  let o = hit.object; while (o && !o.userData.name) o = o.parent;
+  let o = hit && hit.object; while (o && !o.userData.name) o = o.parent;
   const i = o && o.userData.info; if (!i) { tip.style.display = 'none'; return; }
-  tip.innerHTML = i.st && i.v !== undefined && i.n.startsWith('jeep')
-    ? `<b>${i.n}</b> · ${i.st}${i.pk ? ' (parked)' : ''}<br>${(i.v * 3.6).toFixed(0)} km/h${i.tg ? ' · target ' + i.tg : ''}`
+  tip.innerHTML = i.n.startsWith('jeep')
+    ? `<b>${i.n}</b> · ${i.st}${i.pk ? ' (parked)' : ''}<br>${(i.v * 3.6).toFixed(0)} km/h${i.tg ? ' · to ' + i.tg : ''}`
     : `<b>${i.n}</b> · ${i.st}<br>stress ${i.stress}/${i.flee_at} · ${i.crowd}/${i.ok} jeeps<br>${i.place}`;
   tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 10 + 'px'; tip.style.display = 'block';
 });
+renderer.domElement.addEventListener('mouseleave', () => ($('tip').style.display = 'none'));
 
 // ------------------------------------------------------------------ render loop
 function lerpAngle(a, b, k) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * k; }
+let lastFrame = 0;
 function animate(now) {
   requestAnimationFrame(animate);
+  if (now - lastFrame < 1000 / GFX.fps - 2) return;
+  lastFrame = now;
   for (const g of jeeps.values()) {
-    const u = g.userData; if (!u.to) continue;
+    const u = g.userData; if (!g.visible || !u.to) continue;
     const k = Math.min(1, (now - u.t0) / pollGap);
     g.position.set(u.from.x + (u.to.x - u.from.x) * k, 0.55, u.from.z + (u.to.z - u.from.z) * k);
     g.rotation.y = -lerpAngle(u.from.yaw, u.to.yaw, k);
@@ -557,27 +686,31 @@ function animate(now) {
     g.position.set(u.from.x + (u.to.x - u.from.x) * k, u.h || 0, u.from.z + (u.to.z - u.from.z) * k);
   }
   if (fly) {
-    const k = Math.min(1, (now - fly.t0) / 1400), e = k * k * (3 - 2 * k);
+    const k = Math.min(1, (now - fly.t0) / fly.ms), e = k * k * (3 - 2 * k);
     controls.target.lerpVectors(fly.from, fly.to, e);
     camera.position.lerpVectors(fly.cfrom, fly.cto, e);
     if (k >= 1) fly = null;
   } else if (following) {
     const g = jeeps.get(following);
-    if (g) { const d = g.position.clone().sub(controls.target); controls.target.add(d); camera.position.add(d); }
+    if (g && g.visible) { const d = g.position.clone().sub(controls.target); controls.target.add(d); camera.position.add(d); }
   }
   updateBeams(now);
   controls.update();
   renderer.render(scene, camera);
 }
 
+// ------------------------------------------------------------------ boot
+poll();                         // start syncing state while the map builds
 await buildWorld();
-poll();
+// start at the entrance, where the first jeeps arrive
+controls.target.copy(GATE); camera.position.copy(GATE).add(new THREE.Vector3(-150, 120, 170));
 const qs = new URLSearchParams(location.search);
 setTimeout(() => {
-  if (qs.get('follow')) followJeep(qs.get('follow'));
+  if (qs.get('follow')) { $('follow').value = qs.get('follow'); followJeep(qs.get('follow')); }
   if (qs.get('focus')) { fly = null; const g = animals.get(qs.get('focus'));
     if (g) { controls.target.copy(g.position); camera.position.copy(g.position).add(new THREE.Vector3(-90, 55, 90)); } }
   if (qs.get('dist')) { const d = +qs.get('dist'), off = camera.position.clone().sub(controls.target).setLength(d);
     camera.position.copy(controls.target).add(off); }
 }, 1500);
+$('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 450);
 requestAnimationFrame(animate);
