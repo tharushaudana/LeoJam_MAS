@@ -1,0 +1,142 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-07T07:57:18Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+
+{
+  "type": "relation",
+  "id": 16908453,
+  "bounds": {
+    "minlat": 6.2507936,
+    "minlon": 81.2475399,
+    "maxlat": 6.8912197,
+    "maxlon": 81.8156676
+  },
+  "tags": {
+    "boundary": "national_park",
+    "name": "Yala National Park",
+    "name:ru": "Национальный парк Яла",
+    "type": "multipolygon",
+    "wikidata": "Q1530863",
+    "wikipedia": "en:Yala National Park"
+  }
+},
+{
+  "type": "relation",
+  "id": 18200168,
+  "bounds": {
+    "minlat": 6.3962407,
+    "minlon": 81.4761758,
+    "maxlat": 6.5780065,
+    "maxlon": 81.6952319
+  },
+  "tags": {
+    "boundary": "protected_area",
+    "name": "Yala Strict Nature Reserve",
+    "protect_class": "1",
+    "type": "boundary"
+  }
+},
+{
+  "type": "relation",
+  "id": 18201212,
+  "bounds": {
+    "minlat": 6.4069148,
+    "minlon": 81.3047585,
+    "maxlat": 6.6193588,
+    "maxlon": 81.6116740
+  },
+  "tags": {
+    "alt_name": "Yala National Park - Galge Entrance",
+    "boundary": "national_park",
+    "name": "Yala National Park - Block 3",
+    "protect_class": "2",
+    "short_name": "Galge",
+    "type": "boundary",
+    "wikidata": "Q1530863",
+    "wikipedia": "en:Yala National Park"
+  }
+},
+{
+  "type": "relation",
+  "id": 18201283,
+  "bounds": {
+    "minlat": 6.3626357,
+    "minlon": 81.4751634,
+    "maxlat": 6.5148401,
+    "maxlon": 81.7075088
+  },
+  "tags": {
+    "boundary": "national_park",
+    "name": "Yala National Park - Block 2",
+    "protect_class": "2",
+    "short_name": "Yala Block 2",
+    "type": "boundary",
+    "wikidata": "Q1530863",
+    "wikipedia": "en:Yala National Park"
+  }
+},
+{
+  "type": "relation",
+  "id": 18221780,
+  "bounds": {
+    "minlat": 6.2769135,
+    "minlon": 81.3837115,
+    "maxlat": 6.4204938,
+    "maxlon": 81.5301258
+  },
+  "tags": {
+    "boundary": "national_park",
+    "name": "Yala National Park - Block 1",
+    "protect_class": "2",
+    "short_name": "Yala Block 1",
+    "type": "boundary",
+    "wikidata": "Q1530863",
+    "wikipedia": "en:Yala National Park"
+  }
+},
+{
+  "type": "relation",
+  "id": 18304344,
+  "bounds": {
+    "minlat": 6.4513891,
+    "minlon": 81.2475399,
+    "maxlat": 6.5978413,
+    "maxlon": 81.3211079
+  },
+  "tags": {
+    "boundary": "national_park",
+    "name": "Yala National Park - Block 5",
+    "protect_class": "2",
+    "short_name": "Yala Block 5",
+    "type": "boundary",
+    "wikidata": "Q1530863",
+    "wikipedia": "en:Yala National Park"
+  }
+},
+{
+  "type": "relation",
+  "id": 18304575,
+  "bounds": {
+    "minlat": 6.5404658,
+    "minlon": 81.2691914,
+    "maxlat": 6.6906144,
+    "maxlon": 81.4957534
+  },
+  "tags": {
+    "boundary": "national_park",
+    "name": "Yala National Park - Block 4",
+    "protect_class": "2",
+    "short_name": "Yala Block 4",
+    "type": "boundary",
+    "wikidata": "Q1530863",
+    "wikipedia": "en:Yala National Park"
+  }
+}
+
+  ]
+}

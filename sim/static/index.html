@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yala MAS · Leopard Jam Control</title>
+<style>
+  :root {
+    --bg: #0d1410; --panel: rgba(16, 26, 20, .92); --line: #2a3b30; --text: #e6eee7;
+    --muted: #93a99a; --accent: #e8c46a; --good: #7ff0ae; --bad: #ff9b8f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+               font: 12.5px/1.4 "Segoe UI", system-ui, sans-serif; }
+  #scene { position: fixed; inset: 0; }
+  header { position: fixed; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 12px;
+           padding: 8px 14px; background: linear-gradient(#0d1410f2, #0d141000); z-index: 5;
+           flex-wrap: wrap; }
+  h1 { font-size: 15px; margin: 0 8px 0 0; white-space: nowrap; }
+  h1 span { color: var(--accent); }
+  .badge { padding: 3px 10px; border-radius: 99px; font-weight: 600; font-size: 11.5px; }
+  .badge.free { background: #4a1e1b; color: var(--bad); }
+  .badge.coord { background: #173a26; color: var(--good); }
+  .clock { font: 600 17px Consolas, monospace; }
+  .progress { width: 160px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .progress div { height: 100%; background: var(--accent); width: 0; }
+  button, select { background: #1e2e25; color: var(--text); border: 1px solid #3a5546; border-radius: 7px;
+                   padding: 5px 10px; cursor: pointer; font: inherit; }
+  button:hover { background: #29402f; }
+  button.free { border-color: #8a3a33; } button.coord { border-color: #2f7a4f; }
+  button.call { border-color: #c0392b; background: #3a1714; }
+  label { color: var(--muted); }
+  .side { position: fixed; top: 92px; right: 10px; bottom: 34px; width: 410px; overflow-y: auto;
+          display: flex; flex-direction: column; gap: 8px; z-index: 4; padding-right: 2px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px;
+          backdrop-filter: blur(4px); }
+  .card h2 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);
+             margin: 0 0 6px; display: flex; justify-content: space-between; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .kpi { background: #1a2a20; border-radius: 7px; padding: 5px 6px; }
+  .kpi b { display: block; font-size: 17px; }
+  .kpi small { color: var(--muted); font-size: 10.5px; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 2px 5px; text-align: right; border-bottom: 1px solid var(--line); }
+  td:first-child, th:first-child { text-align: left; color: var(--muted); }
+  .good { color: var(--good); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  .list { max-height: 150px; overflow-y: auto; font: 11.5px Consolas, monospace; }
+  .list div { padding: 1px 0; border-bottom: 1px dashed #223127; }
+  .perf { display: inline-block; min-width: 100px; font-weight: 600; }
+  .p-inform { color: #8cc8ff; } .p-cfp { color: var(--accent); } .p-propose { color: #c9a7ff; }
+  .p-accept-proposal { color: var(--good); } .p-reject-proposal, .p-refuse { color: var(--muted); }
+  .p-cancel, .p-failure { color: var(--bad); }
+  .ev-call { color: #ff7b6b; } .ev-jam { color: #ffb347; } .ev-flee { color: #ff5a4e; }
+  .ev-award { color: var(--good); } .ev-report { color: #8cc8ff; } .ev-road { color: #d9c27a; }
+  .ev-scenario { color: #e0a8ff; }
+  .chain { border-left: 3px solid #ff5a4e; padding: 4px 8px; margin-bottom: 6px; background: #1b2620;
+           border-radius: 0 6px 6px 0; }
+  .chain.coord { border-color: var(--good); }
+  .chain .step { display: flex; gap: 6px; align-items: baseline; }
+  .chain .arrow { color: var(--muted); }
+  .left { position: fixed; left: 10px; top: 92px; width: 250px; z-index: 4; display: flex;
+          flex-direction: column; gap: 8px; }
+  .animal { display: flex; justify-content: space-between; align-items: center; padding: 3px 0;
+            border-bottom: 1px dashed #223127; cursor: pointer; }
+  .animal:hover { color: var(--accent); }
+  .bar { height: 5px; background: var(--line); border-radius: 3px; width: 70px; overflow: hidden; }
+  .bar div { height: 100%; }
+  footer { position: fixed; left: 10px; bottom: 8px; color: var(--muted); font-size: 11px; z-index: 4; }
+  footer a { color: var(--muted); }
+  .legend span { margin-right: 10px; white-space: nowrap; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 3px;
+         vertical-align: -1px; }
+  #tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
+         padding: 4px 8px; border-radius: 6px; display: none; z-index: 9; font-size: 12px; }
+</style>
+<script type="importmap">
+  { "imports": { "three": "/static/vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<div id="scene"></div>
+
+<header>
+  <h1>YALA BLOCK 1 · <span>Leopard Jam Control</span></h1>
+  <span id="mode" class="badge free">FREE-FOR-ALL</span>
+  <span class="clock" id="clock">06:00</span>
+  <div class="progress"><div id="prog"></div></div>
+  <button class="free" onclick="run('free')">▶ Free-for-all</button>
+  <button class="coord" onclick="run('coord')">▶ Coordinated (Ranger CNP)</button>
+  <label>Jeeps <input id="jeeps" type="range" min="10" max="80" value="40"
+         oninput="jv.textContent=this.value" style="width:90px;vertical-align:middle"> <b id="jv">40</b></label>
+  <label><input id="sameSeed" type="checkbox" checked> same scenario</label>
+  <label>Speed <select id="speed" onchange="setSpeed()">
+      <option value="1">1×</option><option value="5">5×</option>
+      <option value="15">15×</option><option value="30" selected>30×</option>
+      <option value="60">60×</option><option value="120">120×</option></select></label>
+  <button id="pause" onclick="togglePause()">⏸</button>
+  <button class="call" onclick="phoneCall()" title="A tracker sees a leopard and phones a driver">📞 Phone call</button>
+</header>
+
+<div class="left">
+  <div class="card">
+    <h2>Camera</h2>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button onclick="view('overview')">Park overview</button>
+      <button onclick="view('gate')">Palatupana gate</button>
+      <select id="follow" onchange="followJeep(this.value)"><option value="">Follow a jeep…</option></select>
+    </div>
+    <div class="muted" style="margin-top:6px">Drag to rotate · right-drag to pan · wheel to zoom</div>
+  </div>
+  <div class="card">
+    <h2>Animals (click to fly there)</h2>
+    <div id="animals"></div>
+  </div>
+  <div class="card legend">
+    <h2>Legend</h2>
+    <span><i class="dot" style="background:#d8c9a0"></i>roaming</span>
+    <span><i class="dot" style="background:#f0a830"></i>heading to animal</span>
+    <span><i class="dot" style="background:#ff3b30"></i>speeding</span>
+    <span><i class="dot" style="background:#4fd68a"></i>viewing</span>
+    <span><i class="dot" style="background:#9b59b6"></i>turning</span><br>
+    <span style="color:#ff6b5b">━ phone call</span><span style="color:#e8c46a">━ cfp</span>
+    <span style="color:#c9a7ff">━ propose</span><span style="color:#7ff0ae">━ accept</span>
+    <span style="color:#8cc8ff">━ inform</span>
+  </div>
+</div>
+
+<div class="side">
+  <div class="card"><h2>Live KPIs <span id="kmode"></span></h2><div class="kpis" id="kpis"></div></div>
+  <div class="card"><h2>Butterfly effect: cause → consequences</h2><div id="chains"></div></div>
+  <div class="card"><h2>Free-for-all vs Coordinated</h2><table id="cmp"></table></div>
+  <div class="card"><h2>Ranger Control → jeeps (system output)</h2><div class="list" id="instr"></div></div>
+  <div class="card"><h2>Event timeline</h2><div class="list" id="events"></div></div>
+  <div class="card"><h2>Message space (FIPA-ACL)</h2><div class="list" id="msgs"></div></div>
+</div>
+
+<footer>
+  Real road network: Yala National Park Block 1 (OSM relation 18221780) ·
+  Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap contributors</a> (ODbL)
+</footer>
+<div id="tip"></div>
+
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
