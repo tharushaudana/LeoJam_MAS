@@ -1,6 +1,8 @@
 # 🐆 LeoJam MAS
 
-### Multi-Agent Coordination of Safari Jeeps to Prevent Leopard Jams in Yala National Park
+### Simulating the Yala environment using Multi-Agent Systems
+
+Safari jeeps, animals and rangers as agents: how leopard jams emerge, and how negotiation between the same jeeps prevents them.
 
 A **multi-agent system** in which safari jeeps, wild animals and a park ranger office act as independent agents on the **real road network of Yala National Park (Block 1)**. It compares three ways of running a safari on the same scenario:
 
@@ -88,21 +90,22 @@ Each driver acts rationally for their own tourists, yet together they produce a 
 
 ## Results
 
-Three-hour morning session (06:00-09:00), 40 jeeps, same scenario in both modes (`python app.py --headless`):
+Three-hour morning session (06:00-09:00), 40 jeeps, same scenario in all three modes (`python app.py --headless --seed 7` and `--seed 11`):
 
-| KPI | Seed 7: Free | Seed 7: Coordinated | Seed 11: Free | Seed 11: Coordinated |
-|---|---:|---:|---:|---:|
-| Peak jeeps at one animal | 17 | **7** | 29 | **7** |
-| Animals fled | 9 | **0** | 9 | **0** |
-| Crowded minutes | 136 | **63** | 90 | **54** |
-| Speeding trips | 125 | **0** | 157 | **0** |
-| Wasted trips (animal gone on arrival) | 78 | **0** | 109 | **0** |
-| Jeep-minutes stuck in traffic | 1148 | **743** | 570 | **541** |
-| Tourists who saw a leopard | 98% | **100%** | 95% | **100%** |
-| Tourists who saw any animal | 100% | 100% | 100% | 100% |
-| ACL messages | 23 | 11 173 | 21 | 9 973 |
+| KPI | Seed 7: Free | Seed 7: Central | Seed 7: Decentral | Seed 11: Free | Seed 11: Central | Seed 11: Decentral |
+|---|---:|---:|---:|---:|---:|---:|
+| Peak jeeps at one animal | 23 | **9** | **8** | 19 | **11** | **11** |
+| Animals fled | 8 | **0** | **0** | 7 | **0** | 1 |
+| Crowded minutes | 101 | **33** | 67 | 91 | 82 | **55** |
+| Speeding trips | 125 | **0** | **0** | 118 | **0** | **0** |
+| Wasted trips (animal gone on arrival) | 96 | **0** | **0** | 83 | **0** | **0** |
+| Jeep-minutes stuck in traffic | 956 | **390** | 581 | 1006 | 782 | **415** |
+| Road blocked (minutes) | 162 | 118 | **113** | 156 | **108** | 120 |
+| Tourists who saw a leopard | 100% | 100% | 100% | 92% | **100%** | 95% |
+| Tourists who saw any animal | 100% | 100% | 100% | 100% | 100% | 100% |
+| ACL messages | 12 | 12 015 | 4 480 | 11 | 11 198 | 3 047 |
 
-Coordination costs messages (about 10 000 instead of 20) but removes speeding, wasted trips and fleeing animals, and still gives every tourist a leopard. The peak of 7 jeeps in coordinated mode includes passing traffic held up near the animal; only 3 jeeps are parked there at any time.
+Both coordinated modes remove speeding and wasted trips and almost all fleeing, and cut the peak crowd by more than half. Decentralised negotiation gets close to the centralised result with **about a third of the messages** and no central controller; on seed 11 it also has the fewest jam minutes. The peak crowd counts passing traffic held up near the animal, not only parked viewers.
 
 The **Compare** tab in the screenshot comes from a live browser run, so its numbers differ slightly: there, coordinated mode had more crowded minutes and stuck minutes, because animals stay in place instead of fleeing and through-traffic keeps passing them. Fleeing, speeding and wasted trips drop to (almost) zero in every run.
 
@@ -167,6 +170,20 @@ AnimalAgent ───────── inform(fled) ─────────
 
 No agent sees the whole park, nothing is decided at the gate, and there is no single point of failure: the manager role is temporary, local and moves between peers.
 
+### Which MAS architecture fits?
+
+| Architecture (lecture) | Mode here | Verdict |
+|---|---|---|
+| No coordination | Free-for-all | Shows the problem: competitive agents, emergent jam |
+| Orchestration (central controller) | Centralised | Works, but Ranger Control is a single point of failure and a message bottleneck (about 10 000 ACL messages per session) |
+| Decentralised peer-to-peer | Decentralised | The best fit for a park: no fixed controller, works where radio coverage is local, scales with the number of jeeps |
+
+The decentralised mode is peer-to-peer, but each sighting still has a coordinator, as the lecture notes say a decentralised MAS needs one. Here that coordinator is a **temporary local manager** (the host jeep), chosen by whoever finds the animal and handed over when it leaves, so the design keeps the benefits of a coordinator without a central one.
+
+### Loosely coupled
+
+The system is **loosely coupled**: agents share no memory and call no methods on each other. They interact only through FIPA-ACL messages over XMPP and the shared sightings board. A jeep can join through the gate or leave at any time, a host can disappear mid-sighting (another jeep adopts it), and the ranger can be removed entirely in decentralised mode, all without changing any other agent.
+
 ## MAS theory shown
 
 | Concept (lecture) | Where it appears |
@@ -178,9 +195,10 @@ No agent sees the whole park, nothing is decided at the gate, and there is no si
 | **Negotiation (constraint relaxation)** | Hosts relax their distance limit when bids are scarce; losers get counter-offers (queue place, wait) and accept or reject |
 | **Self-organisation / no single point of failure** | Host handover and adoption of orphaned sightings; the decentralised mode needs no ranger at all |
 | **Implementation architectures** | Orchestration (centralised ranger) vs decentralised peer-to-peer (sighting hosts) on the same scenario |
-| **Butterfly effect** | One phone call → dozens of speeding jeeps → animal flees → wasted trips and jams far away |
-| **Emergent property** | The leopard jam: no agent plans it, it appears from many local decisions |
-| **Competitive vs cooperative MAS** | Free-for-all (self-interested racing) vs the two cooperative modes (shared goal) |
+| **MAS for simulation** | Like the NetLogo examples in the lectures, the MAS models a complex real system (a national park) to study behaviour that is hard to test in the field |
+| **Butterfly effect** | Sensitivity to a small event: one small phone call → dozens of speeding jeeps → animal flees → wasted trips and jams far away |
+| **Emergent property** | A pattern no single agent intended: the leopard jam appears from many local decisions, and grows into a larger jam once the leopard leaves and jeeps restart together |
+| **Competitive vs cooperative MAS** | Free-for-all shows competitive behaviour (each driver races for their own tourists) vs the two cooperative modes (shared goal) |
 | **Loosely coupled / open system** | Jeeps join through the gate during the session; agents can be added at any time |
 | **Adaptation** | Animals relocate after fleeing; managers cancel and re-offer slots; drivers re-plan around jams and avoid full sightings |
 | **PEAS / BDI** | Jeeps perceive (sensors 130 m), hold beliefs (sightings), desires (see a leopard) and intentions (route, slot) |
@@ -255,3 +273,7 @@ screenshots/
 ## Module
 
 **CM 3630 - Multi-Agent Systems** · Level 3, Semester 1
+
+BSc Hons in Artificial Intelligence · Department of Computational Mathematics · University of Moratuwa
+
+Tharusha Udana · 235543L
